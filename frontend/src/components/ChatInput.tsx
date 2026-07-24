@@ -58,7 +58,7 @@ export default function ChatInput({
             <button
               type="button"
               onClick={onOpenSourceModal}
-              className="flex items-center gap-1.5 px-2 py-1 rounded bg-neutral-100 dark:bg-neutral-800/60 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200 transition-colors"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-violet-100 dark:bg-violet-500/20 border border-violet-200 dark:border-violet-500/30 hover:bg-violet-200 dark:hover:bg-violet-500/30 text-violet-700 dark:text-violet-300 transition-all shadow-sm font-medium"
             >
               <FolderPlus className="w-3.5 h-3.5" />
               <span>Add Context</span>
