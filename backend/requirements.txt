@@ -21,9 +21,10 @@ google-generativeai>=0.5.0
 # Mistral AI Official SDK & Embeddings
 mistralai>=1.0.0
 
-# Vector Database & Retrieval Engine
-qdrant-client>=1.9.0
-fastembed>=0.2.6
+# Vector Database & Embeddings
+qdrant-client>=1.7.0
+fastembed>=0.2.0
+grpcio==1.81.1  # Pinned because newer versions trigger Windows Defender Application Control blocks6
 sentence-transformers>=2.7.0
 
 # Multi-Source Document Loaders & Cleaners
@@ -39,6 +40,8 @@ unstructured>=0.14.0       # Fallback general document processing
 # Conversational Memory & Chat History Database
 sqlalchemy>=2.0.29
 aiosqlite>=0.20.0
+asyncpg>=0.29.0       # AWS RDS PostgreSQL async driver
+psycopg2-binary>=2.9.9 # AWS RDS PostgreSQL sync fallback driver
 
 # Testing & Quality
 pytest>=8.0.0

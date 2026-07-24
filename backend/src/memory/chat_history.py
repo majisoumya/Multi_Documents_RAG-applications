@@ -88,8 +88,14 @@ class SQLAlchemyConversationManager(BaseConversationManager):
         if engine_url is not None:
             clean_url = engine_url
         else:
-            # Convert async sqlite URL to sync sqlite for standard synchronous SessionMaker compatibility
-            clean_url = settings.database_url.replace("sqlite+aiosqlite://", "sqlite://")
+            clean_url = settings.database_url
+
+        # Strip accidental quotes that might be parsed from the .env file
+        clean_url = clean_url.strip('"').strip("'")
+        
+        # Convert async URLs to sync URLs for standard synchronous SessionMaker compatibility
+        clean_url = clean_url.replace("sqlite+aiosqlite://", "sqlite://")
+        clean_url = clean_url.replace("postgresql+asyncpg://", "postgresql+psycopg2://")
 
         connect_args = {}
         if clean_url.startswith("sqlite"):

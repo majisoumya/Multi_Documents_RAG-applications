@@ -119,9 +119,9 @@ export default function ChatArea({
         ) : (
           /* Conversation Messages List */
           <div className="divide-y divide-neutral-800/40 pb-6">
-            {messages.map((msg) => (
+            {messages.map((msg, idx) => (
               <ChatMessageItem
-                key={msg.id}
+                key={msg.id || (msg as any).message_id || `msg-${idx}`}
                 message={msg}
                 onFollowUpClick={(q) => onSendMessage(q, true)}
               />

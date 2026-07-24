@@ -14,7 +14,7 @@ from unittest.mock import MagicMock
 import pytest
 from langchain_core.documents import Document
 
-from src.memory.models import ChatMessage, ConversationContext
+from src.memory.models import ChatMessage, ConversationSession
 from src.models.schemas import ChatResponse, RAGResponse, RetrievalResult
 from src.orchestrator.chat_service import ChatService
 
@@ -51,10 +51,10 @@ def mock_generator() -> MagicMock:
 @pytest.fixture
 def mock_memory() -> MagicMock:
     memory = MagicMock()
-    # Mock create_conversation returning a clean context
-    memory.create_conversation.return_value = ConversationContext(
+    # Mock create_conversation returning a clean session
+    memory.create_conversation.return_value = ConversationSession(
         conversation_id="session-456",
-        title="New Chat",
+        metadata={},
     )
     return memory
 
@@ -95,7 +95,7 @@ def test_chat_service_existing_session_with_history(
     mock_generator: MagicMock,
     mock_memory: MagicMock,
 ):
-    mock_memory.get_conversation.return_value = ConversationContext(conversation_id="existing-abc")
+    mock_memory.get_conversation.return_value = ConversationSession(conversation_id="existing-abc", metadata={})
     mock_memory.get_conversation_history.return_value = [
         ChatMessage(message_id="msg-1", conversation_id="existing-abc", role="user", content="Tell me about Qdrant."),
         ChatMessage(message_id="msg-2", conversation_id="existing-abc", role="assistant", content="It is a vector db."),

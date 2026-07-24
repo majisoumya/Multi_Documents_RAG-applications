@@ -31,8 +31,8 @@ def test_rag_prompts_enforce_all_rules():
     assert "[Source 1]" in RAG_SYSTEM_PROMPT
     # Rule 6: YouTube timestamps where possible
     assert "Include YouTube Timestamps" in RAG_SYSTEM_PROMPT
-    # Rule 7: Keep answer clear and structured
-    assert "Keep Answer Clear and Structured" in RAG_SYSTEM_PROMPT
+    # Rule 7: Keep answer clear and structured like ChatGPT
+    assert "Keep Answer Clear, Professional & Structured Like ChatGPT" in RAG_SYSTEM_PROMPT
 
 
 def test_format_context_passages_youtube_timestamps_and_citations():

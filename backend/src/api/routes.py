@@ -235,7 +235,8 @@ def get_conversation_history(
 ) -> List[Dict[str, Any]]:
     """Fetch chronological message history for a specific conversation session."""
     try:
-        return service.memory_manager.get_conversation_history(conversation_id)
+        history = service.memory_manager.get_conversation_history(conversation_id)
+        return [msg.model_dump() for msg in history]
     except Exception as e:
         logger.error(f"Error fetching history for {conversation_id}: {e}", exc_info=True)
         return []

@@ -75,6 +75,12 @@ class ChatService:
         if not question or not isinstance(question, str) or not question.strip():
             raise ValueError("User question cannot be empty or whitespace.")
 
+        # Dynamic retrieval context scaling for summary intents
+        summary_keywords = ["summarize", "summary", "overview", "full video", "everything about", "whole video", "whole document"]
+        if any(keyword in question.lower() for keyword in summary_keywords):
+            top_k = 30
+            logger.info(f"Summary intent detected. Dynamically boosting top_k to {top_k}")
+
         # 1. Ensure active conversation session
         if not conversation_id or not conversation_id.strip():
             conv = self.memory_manager.create_conversation()
@@ -93,7 +99,7 @@ class ChatService:
         logger.debug(f"Loaded {len(chat_history_dicts)} historical messages for session {conversation_id}")
 
         # Check session metadata for active document filters
-        if not filter_conditions and conv and conv.metadata:
+        if not filter_conditions and conv and conv.metadata is not None:
             active_ids = conv.metadata.get("active_document_ids", [])
             if active_ids and isinstance(active_ids, list) and len(active_ids) > 0:
                 if len(active_ids) == 1:
@@ -101,6 +107,10 @@ class ChatService:
                 else:
                     filter_conditions = {"document_id": active_ids}
                 logger.info(f"Automatically scoping retrieval for session '{conversation_id}' to active documents: {active_ids}")
+            else:
+                # STRICT ISOLATION: If the chat has no active documents, do not query the global document pool.
+                filter_conditions = {"document_id": "NONE_UPLOADED_YET"}
+                logger.info(f"Strict isolation: Session '{conversation_id}' has no documents. Blocking global retrieval.")
 
         # 3. Rewrite Query → 4. Generate Multiple Queries → 5. Retrieve → 6. Rerank → 7. Build Context
         retrieval_result: RetrievalResult = self.retrieval_pipeline.run(

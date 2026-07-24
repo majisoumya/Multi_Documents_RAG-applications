@@ -14,11 +14,12 @@ class BaseChunker(ABC):
     """Abstract base class for splitting documents into smaller semantic chunks."""
 
     @abstractmethod
-    def chunk(self, doc: Document) -> List[Document]:
+    def chunk(self, doc: Document, start_index: int = 0) -> List[Document]:
         """Split a single LangChain Document into smaller chunk Documents.
 
         Args:
             doc (Document): The input LangChain Document.
+            start_index (int): The starting index for chunk_id generation (default 0).
 
         Returns:
             List[Document]: List of chunk Documents with rich injected metadata.
@@ -35,7 +36,10 @@ class BaseChunker(ABC):
             List[Document]: Flattened list of all generated chunk Documents.
         """
         chunks: List[Document] = []
+        current_index = 0
         for doc in docs:
             if doc and doc.page_content:
-                chunks.extend(self.chunk(doc))
+                new_chunks = self.chunk(doc, start_index=current_index)
+                chunks.extend(new_chunks)
+                current_index += len(new_chunks)
         return chunks

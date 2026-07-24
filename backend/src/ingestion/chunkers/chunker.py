@@ -51,7 +51,7 @@ class HierarchicalChunker(BaseChunker):
             separators=["\n\n", "\n", ". ", " ", ""],
         )
 
-    def chunk(self, doc: Document) -> List[Document]:
+    def chunk(self, doc: Document, start_index: int = 0) -> List[Document]:
         """Split a single LangChain Document into structural and recursive chunks with rich metadata.
 
         Args:
@@ -90,7 +90,7 @@ class HierarchicalChunker(BaseChunker):
         final_chunks: List[Document] = []
         doc_id = str(parent_meta.get("document_id", "unknown-doc-id"))
 
-        for idx, raw_chunk in enumerate(raw_chunks):
+        for idx, raw_chunk in enumerate(raw_chunks, start=start_index):
             chunk_meta = dict(parent_meta)
             sub_meta = dict(raw_chunk.metadata)
 
