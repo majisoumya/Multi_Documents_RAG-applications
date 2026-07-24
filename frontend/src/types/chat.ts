@@ -74,6 +74,7 @@ export interface ConversationSession {
   updated_at: string;
   title?: string;
   message_count?: number;
+  metadata?: any;
 }
 
 export interface IngestionResult {

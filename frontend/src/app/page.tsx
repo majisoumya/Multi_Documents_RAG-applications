@@ -41,8 +41,21 @@ export default function RAGFrontendPage() {
     try {
       const data = await apiClient.getConversations();
       setSessions(data);
-      if (data.length > 0 && !activeSessionId) {
-        setActiveSessionId(data[0].conversation_id);
+      
+      if (data.length === 0) {
+        handleNewChat();
+      } else {
+        const mostRecent = data[0];
+        const hasMessages = (mostRecent.message_count || 0) > 0;
+        const hasDocs = mostRecent.metadata?.active_document_ids && mostRecent.metadata.active_document_ids.length > 0;
+        
+        if (!hasMessages && !hasDocs) {
+          // If the most recent chat is completely empty (no msgs, no docs), reuse it
+          setActiveSessionId(mostRecent.conversation_id);
+        } else {
+          // Otherwise, it has content. Auto-create a fresh new chat!
+          handleNewChat();
+        }
       }
     } catch (err) {
       console.error('Failed to load sessions:', err);
