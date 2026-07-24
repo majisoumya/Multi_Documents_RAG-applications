@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
       `According to GeeksForGeeks, **Large Language Models (LLMs)** are foundational machine learning architectures trained on vast textual datasets using deep neural networks (` +
         `specifically **self-attention Transformers**). They can accurately recognize patterns, summarize documents, translate languages, and generate contextually relevant text.\n\n`,
       `### 2. Multi-Source Retrieval Pipeline & Code Example\n`,
-      `When you ask a question, Antigravity RAG rewrites your query, generates multiple semantic variations, performs hybrid search across dense vector and BM25 sparse keyword indices in **Qdrant**, ` +
+      `When you ask a question, OmniDoc AI rewrites your query, generates multiple semantic variations, performs hybrid search across dense vector and BM25 sparse keyword indices in **Qdrant**, ` +
         `fuses scores using **Reciprocal Rank Fusion (RRF)**, and passes candidates through a **Cross-Encoder re-ranker**:\n\n`,
       `\`\`\`python\n`,
       `# Hybrid Retrieval with Qdrant and LangChain\n`,

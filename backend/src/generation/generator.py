@@ -138,6 +138,18 @@ class StructuredGenerator:
             )
 
         clean_text = raw_text.strip()
+
+        # If it looks like raw JSON but failed to parse, try to extract the answer field using regex
+        if clean_text.startswith("```json") or clean_text.startswith("{"):
+            answer_match = re.search(r'"answer"\s*:\s*"(.*?)(?:"\s*,|\Z)', clean_text, re.DOTALL)
+            if answer_match:
+                # Replace escaped newlines and quotes to render properly
+                clean_text = answer_match.group(1).replace('\\n', '\n').replace('\\"', '"')
+            else:
+                # Strip markdown blocks to make it readable
+                clean_text = re.sub(r'^```json\s*\{?', '', clean_text)
+                clean_text = re.sub(r'\}?\s*```$', '', clean_text)
+                clean_text = clean_text.strip()
         is_missing = "cannot answer this question based on the provided context" in clean_text.lower()
 
         # Extract first sentence as summary

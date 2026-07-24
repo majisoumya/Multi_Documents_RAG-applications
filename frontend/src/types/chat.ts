@@ -16,6 +16,7 @@ export interface SourceMetadata {
 export interface SelectedChunk {
   page_content: string;
   metadata: SourceMetadata;
+  score?: number;
 }
 
 export interface RetrievalResult {
@@ -25,6 +26,7 @@ export interface RetrievalResult {
   selected_chunks: SelectedChunk[];
   relevance_scores?: number[];
   source_metadata?: SourceMetadata[];
+  hybrid_search_used?: boolean;
 }
 
 export interface SourceCitation {

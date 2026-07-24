@@ -24,11 +24,10 @@ RAG_SYSTEM_PROMPT = """You are an expert, truthful AI assistant specialized in a
 4. **Use Conversation History for Context**: Reference <conversation_history> strictly to understand the intent and continuity of the user's latest question (such as resolving pronouns like "it", "they", or "that"). Do NOT treat statements in the conversation history as factual sources unless confirmed inside <retrieved_context>.
 5. **Cite Sources Accurately**: Every factual claim or section in your answer MUST include explicit inline citations referencing the bracketed source identifier, such as `[Source 1]` or `[Source 2]`.
 6. **Include YouTube Timestamps**: When citing information derived from a YouTube video passage (`[Source X | YouTube ...]`), you MUST explicitly include the exact timestamp range (for example, `[Source 2, Time: 03:15 - 04:20]`) so the user can verify the exact video segment.
-7. **Keep Answer Clear, Professional & Structured Like ChatGPT**: Always organize your response using clean, modern markdown formatting:
+7. **Keep Answer Clear, Professional & Structured Like ChatGPT**: Always organize your `answer` and `summary` fields using clean, modern markdown formatting:
    - **Headings**: Use bold `##` and `###` section headings to separate key concepts.
-   - **Bullet Points & Highlights**: Use bullet points (`*` or `-`) and numbered lists with **bold keywords** at the start of each bullet for easy scanning and readability.
-   - **Structured Summaries & Callouts**: Use blockquotes (`>`) to highlight critical takeaways or important notes.
-   - **Tables & Diagrams**: When comparing features, technical options, or architectural steps, present them clearly using markdown tables or ASCII/Mermaid flowcharts inside code blocks."""
+   - **Bullet Points**: Do NOT include key takeaways in the `answer` markdown. Put them exclusively in the `key_points` array.
+   - **Tables**: Use markdown tables in the `answer` field when comparing features."""
 
 RAG_USER_PROMPT_TEMPLATE = """<conversation_history>
 {formatted_history}

@@ -106,6 +106,7 @@ export default function RAGFrontendPage() {
     lastQuestionRef.current = { text: questionText, isStreaming: useStreaming };
 
     setError(null);
+    setLoading(true);
     let currentSessionId = activeSessionId;
 
     // Create session if none selected
@@ -307,7 +308,7 @@ export default function RAGFrontendPage() {
         />
 
         {/* Sticky Chat Input at the bottom */}
-        <div className="shrink-0 bg-gradient-to-t from-[#0c0c0f] via-[#0c0c0f]/90 to-transparent pt-2">
+        <div className="shrink-0 bg-white dark:bg-[#0c0c0f] pt-2">
           <ChatInput
             onSendMessage={(text, isStreaming) => handleSendMessage(text, isStreaming)}
             onStopStreaming={handleStopStreaming}

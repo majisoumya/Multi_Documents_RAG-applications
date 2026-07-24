@@ -1,22 +1,67 @@
 @import "tailwindcss";
+@plugin "@tailwindcss/typography";
+
+@variant dark (&:is(.dark *));
 
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  --panel-bg: #f9f9f9;
+  --panel-border: #e5e7eb;
+  --chat-input-bg: #f4f4f4;
+  --chat-input-border: transparent;
+  --markdown-text: #171717;
+}
+
+.dark {
+  --background: #111111;
+  --foreground: #ededed;
+  --panel-bg: #1f1f1f;
+  --panel-border: #333333;
+  --chat-input-bg: #14141a;
+  --chat-input-border: rgba(38, 38, 38, 0.9);
+  --markdown-text: #ededed;
+}
+
+.prose {
+  --tw-prose-body: #171717 !important;
+  --tw-prose-headings: #171717 !important;
+  --tw-prose-bold: #171717 !important;
+  --tw-prose-counters: #171717 !important;
+  --tw-prose-bullets: #171717 !important;
+  --tw-prose-quotes: #171717 !important;
+  --tw-prose-code: #7c3aed !important;
+  --tw-prose-pre-code: #171717 !important;
+}
+
+.dark .prose {
+  --tw-prose-body: #ededed !important;
+  --tw-prose-headings: #ededed !important;
+  --tw-prose-lead: #ededed !important;
+  --tw-prose-links: #a78bfa !important;
+  --tw-prose-bold: #ededed !important;
+  --tw-prose-counters: #ededed !important;
+  --tw-prose-bullets: #ededed !important;
+  --tw-prose-hr: #333333 !important;
+  --tw-prose-quotes: #ededed !important;
+  --tw-prose-quote-borders: #a78bfa !important;
+  --tw-prose-captions: #ededed !important;
+  --tw-prose-code: #a78bfa !important;
+  --tw-prose-pre-code: #ededed !important;
+  --tw-prose-pre-bg: transparent !important;
+  --tw-prose-th-borders: #333333 !important;
+  --tw-prose-td-borders: #333333 !important;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-panel-bg: var(--panel-bg);
+  --color-panel-border: var(--panel-border);
+  --color-chat-input-bg: var(--chat-input-bg);
+  --color-chat-input-border: var(--chat-input-border);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
 }
 
 body {
