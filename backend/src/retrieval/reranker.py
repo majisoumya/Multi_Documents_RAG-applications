@@ -24,18 +24,19 @@ class HeuristicReranker(BaseReranker):
         self,
         title_boost: float = 0.2,
         exact_phrase_boost: float = 0.3,
-        prior_score_weight: float = 0.2,
+        prior_score_weight: float = 0.6,
     ):
         """Initialize HeuristicReranker.
 
         Args:
             title_boost (float): Score boost for query term overlap in document title/parent_section.
             exact_phrase_boost (float): Score boost when query phrase appears verbatim in chunk text.
-            prior_score_weight (float): Weight assigned to prior retrieval score when blending.
+            prior_score_weight (float): Weight assigned to prior dense retrieval score when blending.
         """
         self.title_boost = title_boost
         self.exact_phrase_boost = exact_phrase_boost
         self.prior_score_weight = prior_score_weight
+
 
     def rerank(
         self,

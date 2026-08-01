@@ -9,7 +9,7 @@ to avoid model reloading, detailed operational logging, and robust exception han
 from functools import lru_cache
 import logging
 import math
-from typing import List, Optional
+from typing import Any, List, Optional
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
 from src.config.settings import EmbeddingSettings, get_settings
@@ -90,6 +90,38 @@ class GeminiEmbeddingService(BaseEmbeddingService):
                         logger.debug(f"Fallback to '{fb}' failed: {fb_exc}")
         return False
 
+    def _execute_with_retry(self, func: Any, *args: Any, max_retries: int = 4, initial_delay: float = 1.0, **kwargs: Any) -> Any:
+        """Executes an embedding API call with exponential backoff retries for transient HTTP errors (503, 500, 429)."""
+        import time
+        delay = initial_delay
+        last_exc = None
+
+        for attempt in range(1, max_retries + 1):
+            try:
+                return func(*args, **kwargs)
+            except Exception as exc:
+                last_exc = exc
+                exc_str = str(exc)
+
+                if "404" in exc_str or "NOT_FOUND" in exc_str:
+                    if self._try_fallback_if_404(exc):
+                        try:
+                            return func(*args, **kwargs)
+                        except Exception as fb_exc:
+                            last_exc = fb_exc
+
+                if attempt < max_retries and any(err in exc_str.upper() for err in ["503", "500", "429", "UNAVAILABLE", "RESOURCE_EXHAUSTED", "TEMPORARY"]):
+                    logger.warning(
+                        f"Gemini Embedding Service encountered transient error (attempt {attempt}/{max_retries}): {exc}. "
+                        f"Retrying in {delay:.1f}s..."
+                    )
+                    time.sleep(delay)
+                    delay *= 2.0
+                else:
+                    raise last_exc
+
+        raise last_exc  # type: ignore[misc]
+
     def embed_query(self, text: str) -> List[float]:
         """Embed a single query or text string into a dense vector.
 
@@ -107,16 +139,22 @@ class GeminiEmbeddingService(BaseEmbeddingService):
             logger.error("Attempted to embed empty or invalid query string.")
             raise ValueError("Query string cannot be empty or whitespace.")
 
-        logger.debug(f"Generating embedding for query (length={len(text)} chars)")
+        clean_text = text.strip()
+        if not hasattr(self, "_query_vector_cache"):
+            self._query_vector_cache = {}
+
+        if clean_text in self._query_vector_cache:
+            logger.debug("⚡ Returning query embedding from in-memory cache (0ms).")
+            return self._query_vector_cache[clean_text]
+
+        logger.debug(f"Generating embedding for query (length={len(clean_text)} chars)")
         try:
-            vector = self._client.embed_query(text.strip())
+            vector = self._execute_with_retry(self._client.embed_query, clean_text)
+            self._query_vector_cache[clean_text] = vector
+            if len(self._query_vector_cache) > 1000:
+                self._query_vector_cache.clear()
             return vector
         except Exception as exc:
-            if self._try_fallback_if_404(exc):
-                try:
-                    return self._client.embed_query(text.strip())
-                except Exception as retry_exc:
-                    exc = retry_exc
             logger.error(f"Gemini API embed_query error: {exc}")
             raise RuntimeError(f"Failed to embed query via Gemini model '{self.model_name}': {exc}") from exc
 
@@ -158,13 +196,7 @@ class GeminiEmbeddingService(BaseEmbeddingService):
                 batch = clean_texts[start_idx:end_idx]
 
                 logger.debug(f"Embedding batch {batch_idx + 1}/{total_batches} ({len(batch)} items)")
-                try:
-                    batch_vectors = self._client.embed_documents(batch)
-                except Exception as batch_exc:
-                    if self._try_fallback_if_404(batch_exc):
-                        batch_vectors = self._client.embed_documents(batch)
-                    else:
-                        raise batch_exc
+                batch_vectors = self._execute_with_retry(self._client.embed_documents, batch)
                 all_vectors.extend(batch_vectors)
 
             logger.info(f"Successfully generated {len(all_vectors)} vectors across {total_batches} batch(es).")

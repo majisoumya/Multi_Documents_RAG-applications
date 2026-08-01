@@ -1,126 +1,154 @@
-# 🧠 OmniDoc AI - Production Multi-Source RAG Application
+# 🧠 Multi-Document RAG Swarm - Production Multi-Source RAG Application
 
-OmniDoc AI is a highly advanced, production-ready **Retrieval-Augmented Generation (RAG)** web application. It allows users to upload documents, websites, and data sources, and interact with them through a real-time, streaming conversational interface. 
+OmniDoc AI / Multi-Document RAG Swarm is a state-of-the-art, production-grade **Retrieval-Augmented Generation (RAG)** application powered by a **5-Agent LangGraph Swarm**, **Groq Cloud LLaMA 3.3/3.1**, **Qdrant Cloud Vector Database**, and **Redis In-Memory Caching**.
 
-The application is engineered for high accuracy and performance, featuring a hybrid search retrieval pipeline, cross-encoder re-ranking, and seamless cloud deployment.
+It enables multi-source document ingestion (PDFs, Word DOCX, text files, live web scraping, YouTube transcripts) and delivers zero-hallucination, grounded answers with real-time SSE streaming.
 
 ---
 
-## 🎯 Project Goal & Purpose
-The primary goal of this project is to eliminate AI hallucinations by grounding Large Language Models (LLMs) in real, user-provided data. 
-Whether analyzing massive PDFs, extracting insights from web pages, or querying internal knowledge bases, OmniDoc AI acts as an intelligent assistant that provides verifiable answers with direct citations to the source material.
+## 🎯 Key Features & Capabilities
+
+- 🤖 **5-Agent Swarm (LangGraph)**: Autonomous multi-agent coordination with **Planner**, **Supervisor**, **Retriever**, **Web Search**, **Writer**, and **Critic** agents.
+- 🔄 **Self-Correcting RAG (CRAG)**: Dynamic reflection loop auditing draft factual accuracy and re-executing retrieval if needed.
+- 🙋‍♂️ **Human-in-the-Loop (HITL) Web Search**: User-approved web fallback via Tavily / DuckDuckGo when internal documents are insufficient.
+- ⚡ **Redis In-Memory Semantic Cache**: Sub-5ms response times for semantically similar prompts ($> 0.92$ Cosine similarity) with local memory fallback and instant invalidation upon file upload.
+- 🔍 **Hybrid Retrieval & Re-ranking**: Dense vector search (Google Gemini) + Sparse BM25 keyword search fused with Reciprocal Rank Fusion (RRF) and candidate re-ranking.
+- 🎥 **Multi-Source Ingestion**: Ingest PDF documents, Microsoft Word files, plain text, live web URLs, and YouTube video captions.
 
 ---
 
 ## 💻 Technology Stack
 
-### Frontend (User Interface)
-* **Framework:** Next.js (App Router) & React 19
-* **Styling:** TailwindCSS & Framer Motion (Micro-animations)
-* **Language:** TypeScript
-* **Real-time:** Server-Sent Events (SSE) for word-by-word streaming responses
-
-### Backend (API & Orchestration)
-* **Framework:** FastAPI & Python 3.11
-* **Orchestration:** LangChain Core
-* **Database (Memory):** PostgreSQL (AWS RDS) via SQLAlchemy
-
-### AI & Data Infrastructure
-* **LLM Engine:** Mistral AI (`mistral-large-latest`)
-* **Embedding Model:** Google Gemini (`models/gemini-embedding-001`)
-* **Vector Database:** Qdrant Cloud
-* **Re-ranker:** BAAI Cross-Encoder (`bge-reranker-large`)
-
-### Deployment & DevOps
-* **Containerization:** Docker & Docker Compose
-* **Hosting:** AWS EC2 (Ubuntu)
-* **Networking:** Internal Docker Bridge Networks & Next.js API Proxying
+| Category | Technology | Purpose |
+| :--- | :--- | :--- |
+| **Multi-Agent Orchestration** | LangGraph & LangChain | 5-Agent Swarm graph workflow & CRAG loops |
+| **LLM Inference Engine** | Groq Cloud (`llama-3.3-70b`, `llama-3.1-8b`) | Ultra-fast agent reasoning & text generation |
+| **LLM Fallback Providers** | Google Gemini (`gemini-1.5-flash`) & Mistral AI | Multi-tier fallback on API quota limits |
+| **Embeddings** | Google Gemini (`models/gemini-embedding-001`) | 768-dimensional dense vector embeddings |
+| **Vector Database** | Qdrant Cloud | Hybrid vector search (Dense + BM25 Sparse) |
+| **In-Memory Cache** | Redis (with local Python memory fallback) | Sub-5ms instant semantic response caching |
+| **Backend Framework** | FastAPI & Uvicorn (Python 3.11) | Async REST API & Server-Sent Events (SSE) streaming |
+| **Frontend Framework** | Next.js 14 (App Router), React, TailwindCSS | Responsive UI, streaming tokens, micro-animations |
+| **Session Memory** | SQLAlchemy (SQLite / AWS RDS PostgreSQL) | Multi-turn conversation persistence |
+| **Multi-Source Parsing** | PyMuPDF, `python-docx`, BeautifulSoup4, `youtube-transcript-api` | PDF, DOCX, Web, and YouTube content extraction |
+| **Deployment** | Docker, Docker Compose, AWS EC2 | Containerized cloud deployment |
 
 ---
 
-## ⚙️ How It Works (Architecture & Flowchart)
+## ⚙️ System Architecture
 
-The system is broken into two main pipelines: **Data Ingestion** and **Conversational Retrieval**.
-
-![OmniDoc AI Architecture Flowchart](./architecture.png)
-
-### 1. The Ingestion Pipeline (When you upload a file)
-1. **Extraction:** Text is extracted from the uploaded document or URL.
-2. **Hierarchical Chunking:** The text is smartly split into smaller, meaningful chunks using Markdown headers and recursive character splitting.
-3. **Embedding:** The chunks are sent to the **Google Gemini API** to be converted into mathematical vectors (768 dimensions).
-4. **Storage:** The vectors and metadata are stored securely in **Qdrant Cloud**.
-
-### 2. The Retrieval Pipeline (When you ask a question)
-1. **Query Expansion:** The backend fetches your chat history from **AWS RDS Postgres** to understand the context of your question.
-2. **Hybrid Search:** The backend searches Qdrant using both Dense Vectors (meaning) and BM25 Sparse Vectors (exact keyword matches).
-3. **Reciprocal Rank Fusion (RRF):** The results from both searches are mathematically fused together.
-4. **Re-ranking:** The top chunks are sent to a Cross-Encoder to be strictly re-scored based on how well they actually answer your specific question.
-5. **Generation:** The absolute best chunks are packaged together and sent to **Mistral AI**. Mistral streams the final answer back to the frontend in real-time.
+```
+                                +-----------------------------+
+                                |  User Prompt / Chat Request |
+                                +--------------+--------------+
+                                               |
+                                               v
+                                +--------------+--------------+
+                                | Redis Semantic Cache        |
+                                | (Sub-5ms Cosine Lookup)     |
+                                +-------+--------------+------+
+                                        |              |
+                           HIT (<5ms)   |              | MISS
+                                        v              v
+                              +------------------+  +--------------------------------+
+                              | Return Response  |  | 5-Agent LangGraph Swarm        |
+                              +------------------+  +---------------+----------------+
+                                                                    |
+                +---------------------------------------------------+---------------------------------------------------+
+                |                                                   |                                                   |
+                v                                                   v                                                   v
+     +--------------------+                               +--------------------+                              +-------------------+
+     | 🎯 Planner Agent   |                               | 📚 Retriever Agent |                              | 🌐 Web Search     |
+     | Micro-task decomposition |                         | Hybrid Qdrant Cloud |                             | Tavily/DuckDuckGo |
+     +---------+----------+                               +---------+----------+                              +---------+---------+
+               |                                                    |                                                   |
+               +----------------------------------+-----------------+---------------------------------------------------+
+                                                  |
+                                                  v
+                                       +----------+----------+
+                                       | ✍️ Writer Agent    |
+                                       | Grounded Synthesis  |
+                                       +----------+----------+
+                                                  |
+                                                  v
+                                       +----------+----------+
+                                       | 🔍 Critic Agent     |
+                                       | CRAG Reflection     |
+                                       +---------------------+
+```
 
 ---
 
-## 🚀 Deployment
+## 🛠️ Local Setup & Installation
 
-This application is containerized using Docker and runs continuously on an **AWS EC2 Virtual Server**.
+### Prerequisites
+- Python 3.11+
+- Node.js (v18+)
+- Redis (optional local container or WSL instance; automatic in-memory fallback enabled)
+- API Keys: Groq Cloud, Google Gemini, Qdrant Cloud
 
-### Running the App on AWS
-Because the app is fully dockerized, deploying updates or restarting the server requires only two commands:
+### 1. Clone the Repository
+```bash
+git clone https://github.com/your-username/omni-doc-ai.git
+cd omni-doc-ai
+```
 
-1. **Pull the latest images from Docker Hub:**
-   ```bash
-   sudo docker compose pull
-   ```
-2. **Start the application in detached mode:**
-   ```bash
-   sudo docker compose up -d
-   ```
+### 2. Backend Setup
+```bash
+cd backend
+python -m venv .venv
 
-### Internal Networking
-The Next.js Frontend does not communicate with the backend over the public internet. Instead, it uses a highly secure internal Docker Bridge Network. The frontend proxy sends API requests directly to `http://backend:8000`, completely bypassing AWS firewalls and ensuring lightning-fast communication.
+# Windows
+.\.venv\Scripts\activate
+# Linux/Mac
+source .venv/bin/activate
 
-🚀 Deployment Guide: Updating Your App on AWS
-Whenever you make changes to your code in VS Code (like adding a new feature or changing colors), follow these exact steps to push those updates live to your AWS server.
+pip install -r requirements.txt
+```
 
-Step 1: Build the Docker Images
-You only need to build the image for the part of the code you changed.
+Create a `.env` file in `backend/`:
+```env
+# Primary Fast Inference
+GROQ_API_KEY=your_groq_api_key_here
+GEMINI_API_KEY=your_gemini_api_key_here
 
-If you changed the Frontend (UI, React components):
+# Vector Store (Cloud or Local)
+QDRANT_URL=https://your-cluster-url.qdrant.tech:6333
+QDRANT_API_KEY=your_qdrant_api_key_here
 
-bash
+# Redis In-Memory Caching (Optional)
+REDIS_HOST=localhost
+REDIS_PORT=6379
+REDIS_ENABLED=true
+REDIS_TTL_SECONDS=3600
 
-docker build -t soumyadip0maji/rag-frontend:latest ./frontend
-If you changed the Backend (FastAPI, RAG logic, Database):
+# Database
+CHAT_HISTORY_DATABASE_URL=sqlite+aiosqlite:///./data/chat_history.db
+```
 
-bash
+Start the backend:
+```bash
+uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
+```
 
-docker build -t soumyadip0maji/rag-backend:latest ./backend
-TIP
+### 3. Frontend Setup
+In a new terminal:
+```bash
+cd frontend
+npm install
+npm run dev
+```
+Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-If you changed both, run both commands!
+---
 
-Step 2: Push to Docker Hub
-Upload your new image(s) to the cloud so your AWS server can download them.
+## 📚 Documentation Reference
 
-bash
-
-docker push soumyadip0maji/rag-frontend:latest
-# and/or
-docker push soumyadip0maji/rag-backend:latest
-Step 3: Update the AWS Server
-Log into your AWS EC2 terminal (where your app is currently running).
-
-Pull the latest images you just uploaded:
-
-bash
-
-sudo docker compose pull
-Restart the containers to apply the new code smoothly in the background:
-
-bash
-
-sudo docker compose up -d
-NOTE
-
-docker compose up -d is smart! It will automatically detect which image was updated, safely shut down the old container, and start the new one without breaking the other services.
-
-🎉 That's it! If you refresh your website, your new code will be live for the world to see!
+Detailed guides are available in the `docs/` folder:
+- [Architecture Overview](./docs/architecture_overview.md)
+- [Redis In-Memory Cache Guide](./docs/redis_in_memory_cache_guide.md)
+- [Multi-Agent Swarm Tutorial](./docs/multi_agent_swarm_tutorial.md)
+- [Self-Correcting RAG (CRAG) Guide](./docs/self_correcting_rag_tutorial.md)
+- [Human-in-the-Loop Web Search](./docs/human_in_the_loop_tutorial.md)
+- [API Reference](./docs/api_reference.md)
+- [Deployment Guide](./docs/deployment_guide.md)

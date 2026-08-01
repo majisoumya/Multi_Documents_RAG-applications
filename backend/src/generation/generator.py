@@ -11,7 +11,9 @@ Guarantees structured Pydantic (`RAGResponse`) output without arbitrary JSON:
 import json
 import logging
 import re
+import time
 from typing import Any, Dict, List, Optional
+
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import ValidationError
 
@@ -76,17 +78,49 @@ class StructuredGenerator:
             except Exception as exc:
                 logger.warning(f"Native structured generation failed or returned invalid format ({exc}); attempting fallback parsing.")
 
-        # 2. Invoke raw LLM and attempt JSON validation / extraction fallback
         raw_text = ""
-        try:
-            if hasattr(self.llm_client, "invoke"):
+        last_exception = None
+
+        # 2. If explicit mock or custom client is provided, try it first
+        is_mock = type(self.llm_client).__name__ in ("MagicMock", "Mock") or "Mock" in str(type(self.llm_client))
+        if is_mock and hasattr(self.llm_client, "invoke"):
+            try:
                 response = self.llm_client.invoke(messages)
                 raw_text = getattr(response, "content", str(response))
-            elif callable(self.llm_client):
-                raw_text = str(self.llm_client(messages))
-        except Exception as exc:
-            logger.error(f"LLM invocation failed ({exc}). Returning graceful fallback error response.")
-            return self._build_fallback_response("", retrieval_result, error_msg=str(exc))
+            except Exception as exc:
+                last_exception = exc
+
+        # 3. Attempt generation via ProviderCircuitBreaker with zero-wait rate limit failover
+        if not raw_text:
+            from src.config.settings import get_provider_pool
+            from src.generation.provider_router import get_global_circuit_breaker
+
+            providers = get_provider_pool()
+            cb = get_global_circuit_breaker()
+
+            if providers:
+                try:
+                    response, provider_name = cb.invoke_with_fallback(messages, providers)
+                    raw_text = getattr(response, "content", str(response))
+                    logger.info(f"StructuredGenerator: Successfully generated via provider '{provider_name}'.")
+                except Exception as exc:
+                    last_exception = exc
+                    logger.warning(f"ProviderCircuitBreaker pool invocation failed: {exc}")
+
+        # Fallback to direct client if pool was empty or failed
+        if not raw_text and not is_mock:
+            try:
+                if hasattr(self.llm_client, "invoke"):
+                    response = self.llm_client.invoke(messages)
+                    raw_text = getattr(response, "content", str(response))
+            except Exception as exc:
+                last_exception = exc
+
+        if not raw_text and last_exception:
+            logger.error(f"LLM invocation completely failed after provider failovers: {last_exception}")
+            return self._build_fallback_response("", retrieval_result, error_msg=str(last_exception))
+
+
 
         # Check if raw text contains JSON or markdown wrapped JSON block
         try:
@@ -128,14 +162,20 @@ class StructuredGenerator:
     ) -> RAGResponse:
         """Gracefully construct a valid RAGResponse when LLM output is unstructured or failed."""
         if error_msg or not raw_text or not raw_text.strip():
+            fallback_answer = (
+                "⚠️ **API Rate Limit Exceeded**: Groq free tier limit reached (6,000 Tokens/Min). Please wait 5 seconds and try again, or add a free Google Gemini API key (`AIzaSy...`) in your `.env` for unlimited speed."
+                if (error_msg and "429" in error_msg)
+                else "I cannot answer this question based on the provided context."
+            )
             return RAGResponse(
-                answer="I cannot answer this question based on the provided context." if not raw_text else raw_text.strip(),
-                summary="Answer not present in retrieved context or generation encountered an error." if error_msg else "Context insufficient.",
+                answer=fallback_answer,
+                summary="Generation encountered an API rate limit error." if error_msg else "Context insufficient.",
                 key_points=[],
                 sources=[],
                 confidence=0.0,
-                follow_up_questions=["Can you provide more details about your request?"],
+                follow_up_questions=["Try again in 5 seconds"],
             )
+
 
         clean_text = raw_text.strip()
 

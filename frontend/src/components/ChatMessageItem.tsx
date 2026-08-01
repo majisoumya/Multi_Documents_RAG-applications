@@ -4,7 +4,7 @@ import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { motion } from 'framer-motion';
-import { User, Sparkles, CheckCircle2, HelpCircle, ArrowRight } from 'lucide-react';
+import { User, Sparkles, CheckCircle2, HelpCircle, ArrowRight, Activity } from 'lucide-react';
 import { ChatMessage } from '@/types/chat';
 import CodeBlock from './CodeBlock';
 import SourceCollapsible from './SourceCollapsible';
@@ -12,9 +12,10 @@ import SourceCollapsible from './SourceCollapsible';
 interface ChatMessageItemProps {
   message: ChatMessage;
   onFollowUpClick?: (question: string) => void;
+  onInspectTrace?: (msg: ChatMessage) => void;
 }
 
-export default function ChatMessageItem({ message, onFollowUpClick }: ChatMessageItemProps) {
+export default function ChatMessageItem({ message, onFollowUpClick, onInspectTrace }: ChatMessageItemProps) {
   const isUser = message.role === 'user';
   const meta = message.metadata || {};
 
@@ -48,12 +49,23 @@ export default function ChatMessageItem({ message, onFollowUpClick }: ChatMessag
                 <span className="font-semibold text-neutral-700 dark:text-neutral-300 tracking-wide">
                   OmniDoc AI
                 </span>
-                {meta.confidence !== undefined && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-violet-100 dark:bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-500/20 font-mono text-[10px] flex items-center gap-1 shadow-sm">
-                    <CheckCircle2 className="w-3 h-3 text-violet-600 dark:text-violet-400" />
-                    <span>{(meta.confidence * 100).toFixed(0)}% Confidence</span>
-                  </span>
-                )}
+                <div className="flex items-center gap-2">
+                  {onInspectTrace && (
+                    <button
+                      onClick={() => onInspectTrace(message)}
+                      className="px-2 py-0.5 rounded-full bg-violet-500/10 hover:bg-violet-500/20 text-violet-600 dark:text-violet-300 border border-violet-500/30 text-[10px] font-medium flex items-center gap-1 transition-all active:scale-95"
+                    >
+                      <Activity className="w-3 h-3 text-violet-500 animate-pulse" />
+                      <span>Inspect Trace</span>
+                    </button>
+                  )}
+                  {typeof meta.confidence === 'number' && !isNaN(meta.confidence) && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-violet-100 dark:bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-500/20 font-mono text-[10px] flex items-center gap-1 shadow-sm">
+                      <CheckCircle2 className="w-3 h-3 text-violet-600 dark:text-violet-400" />
+                      <span>{(meta.confidence * 100).toFixed(0)}% Confidence</span>
+                    </span>
+                  )}
+                </div>
               </div>
 
               {/* Structured Executive Summary if available */}

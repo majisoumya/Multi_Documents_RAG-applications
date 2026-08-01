@@ -99,7 +99,7 @@ def test_hybrid_retriever_merge_dedup_and_rrf_ranking():
     # Verify RRF scores attached to metadata
     assert results[0][0].metadata["dense_rank"] == 2
     assert results[0][0].metadata["keyword_rank"] == 1
-    assert pytest.approx(results[0][1], 1e-5) == (1.0 / 62.0 + 1.0 / 61.0)
+    assert pytest.approx(results[0][1], 1e-5) == (1.0 / 62.0 + 1.0 / 61.0) / (2.0 / 61.0)
 
 
 def test_retriever_validation():

@@ -109,8 +109,32 @@ class SQLAlchemyConversationManager(BaseConversationManager):
                     logger.info(f"Created parent directory for SQLite database: {db_dir}")
 
         logger.info(f"Initializing SQLAlchemyConversationManager with database URL: {clean_url}")
-        self.engine = create_engine(clean_url, connect_args=connect_args, echo=False)
-        Base.metadata.create_all(self.engine)
+        try:
+            self.engine = create_engine(
+                clean_url,
+                connect_args=connect_args,
+                pool_pre_ping=True,
+                pool_recycle=300,
+                echo=False,
+            )
+            Base.metadata.create_all(self.engine)
+        except Exception as exc:
+            logger.warning(
+                f"Failed to connect to primary database ({clean_url}): {exc}. "
+                "Automatically falling back to local SQLite database ('sqlite:///chat_history.db') for zero-downtime resilience."
+            )
+            sqlite_url = "sqlite:///chat_history.db"
+            db_dir = os.path.dirname(os.path.abspath("chat_history.db"))
+            if db_dir and not os.path.exists(db_dir):
+                os.makedirs(db_dir, exist_ok=True)
+            self.engine = create_engine(
+                sqlite_url,
+                connect_args={"check_same_thread": False},
+                pool_pre_ping=True,
+                pool_recycle=300,
+                echo=False,
+            )
+            Base.metadata.create_all(self.engine)
 
         self.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=self.engine)
         self.window_size = window_size if window_size is not None else settings.window_size
@@ -251,12 +275,15 @@ class SQLAlchemyConversationManager(BaseConversationManager):
 
         # Trigger automatic summarization check when an assistant response completes a turn
         if role_str == MessageRole.ASSISTANT.value and self.enable_summarization:
-            all_messages = self.get_messages(conversation_id)
-            if len(all_messages) > self.window_size * 2:
-                logger.info(
-                    f"Conversation '{conversation_id}' has {len(all_messages)} messages (exceeding window_size={self.window_size} turns). Triggering summary check."
-                )
-                self.summarize_conversation(conversation_id)
+            try:
+                all_messages = self.get_messages(conversation_id)
+                if len(all_messages) > self.window_size * 2:
+                    logger.info(
+                        f"Conversation '{conversation_id}' has {len(all_messages)} messages (exceeding window_size={self.window_size} turns). Triggering summary check."
+                    )
+                    self.summarize_conversation(conversation_id)
+            except Exception as exc:
+                logger.warning(f"Background summarization check failed safely: {exc}")
 
         return result_msg
 

@@ -68,25 +68,27 @@ def handle_chat_stream(
     """Stream real-time SSE tokens and final metadata for a chat request."""
     def event_stream() -> Generator[str, None, None]:
         try:
-            # Execute full turn
-            res = service.chat(
+            yield f"data: {json.dumps({'status': 'Initializing 5-Agent Swarm...'})}\n\n"
+
+            for item in service.chat_stream(
                 question=payload.question,
                 conversation_id=payload.conversation_id,
                 top_k=payload.top_k,
                 window_size=payload.window_size,
-            )
-            
-            # Stream answer words as chunks
-            words = res.answer.split(" ")
-            for i, word in enumerate(words):
-                token = word if i == 0 else " " + word
-                chunk_payload = json.dumps({"chunk": token})
-                yield f"data: {chunk_payload}\n\n"
-            
-            # Yield final structured metadata
-            meta_payload = json.dumps(res.model_dump(mode="json"))
-            yield f"data: {meta_payload}\n\n"
-            yield "data: [DONE]\n\n"
+            ):
+                if "agent_event" in item:
+                    yield f"data: {json.dumps({'agent_event': item['agent_event']})}\n\n"
+                elif "final_response" in item:
+                    res = item["final_response"]
+                    words = res.answer.split(" ")
+                    for i, word in enumerate(words):
+                        token = word if i == 0 else " " + word
+                        chunk_payload = json.dumps({"chunk": token})
+                        yield f"data: {chunk_payload}\n\n"
+
+                    meta_payload = json.dumps(res.model_dump(mode="json"))
+                    yield f"data: {meta_payload}\n\n"
+                    yield "data: [DONE]\n\n"
         except Exception as e:
             logger.error(f"Error during SSE stream: {e}", exc_info=True)
             err_payload = json.dumps({"error": str(e)})
@@ -133,12 +135,16 @@ def _link_source_to_conversation(service: ChatService, conversation_id: Optional
 def _sync_retrieval_indices(service: ChatService) -> None:
     """Force immediate synchronization of keyword BM25 index with live Qdrant store after ingestion."""
     try:
-        retriever = service.retrieval_pipeline.retriever
+        retriever = service.retrieval_pipeline.retriever if hasattr(service.retrieval_pipeline, "retriever") else service.retrieval_pipeline.hybrid_retriever
         if hasattr(retriever, "keyword_retriever") and hasattr(retriever.keyword_retriever, "sync_with_vectorstore"):
             retriever.keyword_retriever.sync_with_vectorstore(force=True)
             logger.info("Successfully synchronized KeywordRetriever with live Qdrant store after ingestion.")
         elif hasattr(retriever, "sync_with_vectorstore"):
             retriever.sync_with_vectorstore(force=True)
+
+        # Clear semantic cache so stale 'answer not in doc' cache hits are invalidated
+        from src.memory.semantic_cache import get_semantic_cache
+        get_semantic_cache().clear()
     except Exception as exc:
         logger.warning(f"Error syncing retrieval indices after ingestion: {exc}")
 
@@ -194,6 +200,7 @@ def handle_ingest_file(
         _sync_retrieval_indices(service)
         _link_source_to_conversation(service, conversation_id, result)
         return result
+
     except Exception as e:
         logger.error(f"Error executing file upload ingestion: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"File upload ingestion failed: {str(e)}")

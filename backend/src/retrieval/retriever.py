@@ -138,7 +138,12 @@ class KeywordRetriever(BaseRetriever):
         if not self.vector_store:
             return
 
+        # Skip redundant HTTP scrolling if documents are already warm in memory and force is False
+        if self.documents and not force:
+            return
+
         try:
+
             scrolled = self.vector_store.scroll_documents(limit=5000, filter_conditions=filter_conditions)
             if force or not self.documents or len(scrolled) != len(self.documents):
                 logger.info(
@@ -204,8 +209,11 @@ class KeywordRetriever(BaseRetriever):
                 if not match:
                     continue
 
+            if idx >= len(self.doc_terms) or idx >= len(self.doc_term_freqs):
+                continue
             doc_len = len(self.doc_terms[idx])
             tf_map = self.doc_term_freqs[idx]
+
             bm25_score = 0.0
 
             for q_term in query_terms:
@@ -290,66 +298,83 @@ class HybridRetriever(BaseRetriever):
         if top_k <= 0:
             raise ValueError(f"top_k must be positive, got {top_k}")
 
-        logger.info(f"Executing HybridRetriever search for '{query}' (top_k={top_k}, use_rrf={use_rrf})")
+        logger.info(f"Executing HybridRetriever parallel search for '{query}' (top_k={top_k}, use_rrf={use_rrf})")
 
-        # Step 1: Search using dense embeddings
-        dense_hits = self.dense_retriever.search(
-            query=query,
-            top_k=top_k * 2,
-            filter_conditions=filter_conditions,
-            **kwargs,
-        )
+        from concurrent.futures import ThreadPoolExecutor
 
-        # Step 2: Search using keyword matching
-        keyword_hits = self.keyword_retriever.search(
-            query=query,
-            top_k=top_k * 2,
-            filter_conditions=filter_conditions,
-            **kwargs,
-        )
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            future_dense = executor.submit(
+                self.dense_retriever.search,
+                query=query,
+                top_k=top_k * 2,
+                filter_conditions=filter_conditions,
+                **kwargs,
+            )
+            future_keyword = executor.submit(
+                self.keyword_retriever.search,
+                query=query,
+                top_k=top_k * 2,
+                filter_conditions=filter_conditions,
+                **kwargs,
+            )
+            dense_hits = future_dense.result()
+            keyword_hits = future_keyword.result()
 
-        # Step 3 & 4: Merge results and remove duplicates by chunk_id
+        # Step 3 & 4: Merge results and remove duplicates by content hash or chunk_id
         candidate_docs: Dict[str, Document] = {}
         dense_ranks: Dict[str, int] = {}
         dense_scores: Dict[str, float] = {}
         keyword_ranks: Dict[str, int] = {}
         keyword_scores: Dict[str, float] = {}
 
+        def _get_cid(document: Document) -> str:
+            raw_id = str(
+                document.metadata.get("chunk_id")
+                or document.metadata.get("document_id")
+                or hash(document.page_content.strip())
+            )
+            return raw_id
+
         for idx, (doc, score) in enumerate(dense_hits):
-            cid = str(doc.metadata.get("chunk_id") or doc.metadata.get("document_id") or hash(doc.page_content))
+            cid = _get_cid(doc)
             if cid not in candidate_docs:
                 candidate_docs[cid] = doc
             dense_ranks[cid] = idx + 1  # 1-indexed rank
             dense_scores[cid] = float(score)
 
         for idx, (doc, score) in enumerate(keyword_hits):
-            cid = str(doc.metadata.get("chunk_id") or doc.metadata.get("document_id") or hash(doc.page_content))
+            cid = _get_cid(doc)
             if cid not in candidate_docs:
                 candidate_docs[cid] = doc
             keyword_ranks[cid] = idx + 1
             keyword_scores[cid] = float(score)
 
-        # Step 5: Rank candidates across both retrieval lists
+        # Step 5: Rank candidates using normalized RRF or weighted score fusion
         ranked_results: List[Tuple[Document, float]] = []
+        max_theoretical_rrf = 2.0 / (self.rrf_k + 1.0)  # Maximum possible RRF score when rank=1 in both
 
         if use_rrf:
-            # Reciprocal Rank Fusion (RRF) calculation
+            # Reciprocal Rank Fusion (RRF) normalized to [0.0, 1.0] range
             for cid, doc in candidate_docs.items():
-                rrf_score = 0.0
+                raw_rrf = 0.0
                 if cid in dense_ranks:
-                    rrf_score += 1.0 / (self.rrf_k + dense_ranks[cid])
+                    raw_rrf += 1.0 / (self.rrf_k + dense_ranks[cid])
                 if cid in keyword_ranks:
-                    rrf_score += 1.0 / (self.rrf_k + keyword_ranks[cid])
+                    raw_rrf += 1.0 / (self.rrf_k + keyword_ranks[cid])
 
-                if score_threshold is None or rrf_score >= score_threshold:
+                # Normalize RRF score to 0.0 - 1.0
+                norm_rrf = min(1.0, raw_rrf / max_theoretical_rrf) if max_theoretical_rrf > 0 else raw_rrf
+
+                if score_threshold is None or norm_rrf >= score_threshold:
                     updated_meta = dict(doc.metadata)
-                    updated_meta["hybrid_score"] = round(rrf_score, 6)
+                    updated_meta["hybrid_score"] = round(norm_rrf, 6)
+                    updated_meta["raw_rrf_score"] = round(raw_rrf, 6)
                     updated_meta["dense_rank"] = dense_ranks.get(cid)
                     updated_meta["keyword_rank"] = keyword_ranks.get(cid)
                     doc.metadata = updated_meta
-                    ranked_results.append((doc, float(rrf_score)))
+                    ranked_results.append((doc, float(norm_rrf)))
         else:
-            # Weighted normalized score fusion fallback
+            # Weighted normalized score fusion
             max_d = max(dense_scores.values()) if dense_scores else 1.0
             max_k = max(keyword_scores.values()) if keyword_scores else 1.0
 
@@ -364,7 +389,8 @@ class HybridRetriever(BaseRetriever):
                     doc.metadata = updated_meta
                     ranked_results.append((doc, float(weighted_score)))
 
-        ranked_results.sort(key=lambda item: item[1], reverse=True)
+        # Deterministic sorting: sort by descending score, then ascending chunk ID
+        ranked_results.sort(key=lambda item: (-item[1], _get_cid(item[0])))
         final_slice = ranked_results[:top_k]
 
         logger.info(
@@ -372,3 +398,4 @@ class HybridRetriever(BaseRetriever):
             f"into {len(candidate_docs)} unique chunks. Returning top {len(final_slice)}."
         )
         return final_slice
+

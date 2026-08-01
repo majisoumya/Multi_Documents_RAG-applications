@@ -105,16 +105,23 @@ class RetrievalPipeline:
         rewritten_question = rewrite_result.rewritten_query
         logger.debug(f"Query rewrite result: '{rewritten_question}' (was_rewritten={rewrite_result.was_rewritten})")
 
-        # 2. Multi-Query Generation
+        # 2. Multi-Query Generation & Deduplication
         generated_queries: List[str] = self.multi_query_retriever.generate_queries(query=rewritten_question)
-        all_queries = [rewritten_question] + generated_queries
-        logger.debug(f"Generated {len(generated_queries)} query variations across {len(all_queries)} total searches.")
+        
+        unique_queries: List[str] = []
+        seen_q = set()
+        for q in [rewritten_question] + generated_queries:
+            q_norm = q.strip()
+            if q_norm and q_norm.lower() not in seen_q:
+                seen_q.add(q_norm.lower())
+                unique_queries.append(q_norm)
 
-        # 3. Dense + Keyword Hybrid Retrieval across all query variations & 4. Fusion and Deduplication
-        deduped_candidates: Dict[str, Tuple[Document, float]] = {}
+        logger.debug(f"Executing parallel hybrid retrieval across {len(unique_queries)} unique query variations.")
 
-        for q_idx, q_text in enumerate(all_queries):
-            logger.debug(f"Executing hybrid retrieval for variation #{q_idx + 1}: '{q_text}'")
+        # 3. Parallel Dense + Keyword Hybrid Retrieval across query variations
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _search_variation(q_text: str) -> Tuple[str, List[Tuple[Document, float]]]:
             hits = self.hybrid_retriever.search(
                 query=q_text,
                 top_k=fetch_k_per_query,
@@ -123,18 +130,26 @@ class RetrievalPipeline:
                 use_rrf=use_rrf,
                 **kwargs,
             )
+            return q_text, hits
 
+        with ThreadPoolExecutor(max_workers=min(4, len(unique_queries))) as executor:
+            query_search_results = list(executor.map(_search_variation, unique_queries))
+
+        # 4. Fusion and Deduplication
+        deduped_candidates: Dict[str, Tuple[Document, float]] = {}
+
+        for _, hits in query_search_results:
             for doc, hit_score in hits:
-                cid = str(doc.metadata.get("chunk_id") or doc.metadata.get("document_id") or hash(doc.page_content))
+                cid = str(doc.metadata.get("chunk_id") or doc.metadata.get("document_id") or hash(doc.page_content.strip()))
                 if cid in deduped_candidates:
                     existing_doc, existing_score = deduped_candidates[cid]
-                    # Retain maximum fusion score across query variations
-                    max_score = max(existing_score, float(hit_score))
+                    # Multi-query agreement boost: add 15% of secondary hit scores
+                    combined_score = min(1.0, max(existing_score, float(hit_score)) + 0.15 * min(existing_score, float(hit_score)))
                     meta = dict(existing_doc.metadata)
-                    meta["retrieval_score"] = round(max_score, 6)
+                    meta["retrieval_score"] = round(combined_score, 6)
                     meta["matched_queries_count"] = meta.get("matched_queries_count", 1) + 1
                     existing_doc.metadata = meta
-                    deduped_candidates[cid] = (existing_doc, max_score)
+                    deduped_candidates[cid] = (existing_doc, combined_score)
                 else:
                     meta = dict(doc.metadata)
                     meta["retrieval_score"] = round(float(hit_score), 6)
@@ -142,8 +157,15 @@ class RetrievalPipeline:
                     doc.metadata = meta
                     deduped_candidates[cid] = (doc, float(hit_score))
 
-        candidate_pairs = list(deduped_candidates.values())
-        logger.info(f"Retrieved and deduplicated {len(candidate_pairs)} unique candidates across {len(all_queries)} queries.")
+
+        # Deterministic sorting across candidate pairs before re-ranking
+        candidate_pairs = sorted(
+            list(deduped_candidates.values()),
+            key=lambda item: (-item[1], str(item[0].metadata.get("chunk_id") or hash(item[0].page_content)))
+        )
+        logger.info(f"Retrieved and deduplicated {len(candidate_pairs)} unique candidates across {len(unique_queries)} queries.")
+
+
 
         # 5. Candidate Re-ranking against standalone rewritten question
         reranked_pairs: List[Tuple[Document, float]] = self.reranker.rerank(

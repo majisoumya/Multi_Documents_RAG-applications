@@ -29,10 +29,12 @@ def test_rag_prompts_enforce_all_rules():
     # Rule 5: Cite sources
     assert "Cite Sources Accurately" in RAG_SYSTEM_PROMPT
     assert "[Source 1]" in RAG_SYSTEM_PROMPT
-    # Rule 6: YouTube timestamps where possible
-    assert "Include YouTube Timestamps" in RAG_SYSTEM_PROMPT
-    # Rule 7: Keep answer clear and structured like ChatGPT
-    assert "Keep Answer Clear, Professional & Structured Like ChatGPT" in RAG_SYSTEM_PROMPT
+    # Rule 6: Adaptive answer depth
+    assert "ADAPTIVE ANSWER LENGTH & DEPTH" in RAG_SYSTEM_PROMPT
+    # Rule 7: ChatGPT / Perplexity Professional Layout
+    assert "CHATGPT / PERPLEXITY PROFESSIONAL STRUCTURED OUTPUT" in RAG_SYSTEM_PROMPT
+
+
 
 
 def test_format_context_passages_youtube_timestamps_and_citations():

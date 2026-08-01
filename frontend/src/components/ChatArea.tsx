@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useEffect } from 'react';
-import { Sparkles, MessageSquare, ArrowDown, FolderOpen, Terminal } from 'lucide-react';
+import { Sparkles, MessageSquare, ArrowDown, FolderOpen, Terminal, Activity } from 'lucide-react';
 import { AnimatePresence } from 'framer-motion';
 import { ChatMessage } from '@/types/chat';
 import ChatMessageItem from './ChatMessageItem';
@@ -16,6 +16,8 @@ interface ChatAreaProps {
   onRetryLast?: () => void;
   onDismissError?: () => void;
   onOpenSourceModal: () => void;
+  onToggleTraceSidebar?: () => void;
+  onInspectTraceMessage?: (msg: ChatMessage) => void;
   sessionTitle?: string;
 }
 
@@ -27,6 +29,8 @@ export default function ChatArea({
   onRetryLast,
   onDismissError,
   onOpenSourceModal,
+  onToggleTraceSidebar,
+  onInspectTraceMessage,
   sessionTitle,
 }: ChatAreaProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -62,6 +66,16 @@ export default function ChatArea({
         </div>
 
         <div className="flex items-center gap-3">
+          {onToggleTraceSidebar && (
+            <button
+              onClick={onToggleTraceSidebar}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/30 text-violet-600 dark:text-violet-300 transition-all text-xs font-medium shadow-sm active:scale-95"
+            >
+              <Activity className="w-3.5 h-3.5 text-violet-500 animate-pulse" />
+              <span>Execution Trace & Evidence</span>
+            </button>
+          )}
+
           <button
             onClick={onOpenSourceModal}
             className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-violet-600/15 hover:bg-violet-600/25 border border-violet-500/30 text-violet-300 hover:text-white transition-all text-xs font-medium"

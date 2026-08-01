@@ -45,11 +45,12 @@ class QdrantVectorStore(BaseVectorStore):
         else:
             api_key = settings.api_key.get_secret_value() if settings.api_key else None
             logger.info(f"Connecting to Qdrant server at {settings.url}")
+            timeout_sec = max(30.0, float(settings.timeout)) if hasattr(settings, "timeout") and settings.timeout else 30.0
             self.client = QdrantClient(
                 url=settings.url,
                 api_key=api_key,
                 prefer_grpc=settings.prefer_grpc,
-                timeout=settings.timeout,
+                timeout=timeout_sec,
             )
 
         self.embedding_service = embedding_service or get_embedding_service()
@@ -74,14 +75,14 @@ class QdrantVectorStore(BaseVectorStore):
 
         Returns:
             bool: True upon verification or creation.
-
-        Raises:
-            RuntimeError: If collection creation fails.
         """
+        if getattr(self, "_collection_checked", False):
+            return True
+
         try:
             if self.client.collection_exists(self.collection_name):
-                logger.info(f"Qdrant collection '{self.collection_name}' already exists.")
-                self._ensure_payload_indices()
+                logger.info(f"Qdrant collection '{self.collection_name}' verified.")
+                self._collection_checked = True
                 return True
 
             logger.info(f"Creating Qdrant collection '{self.collection_name}' with dimensions={self.embedding_service.dimensions}")
@@ -101,10 +102,12 @@ class QdrantVectorStore(BaseVectorStore):
             )
             logger.info(f"Successfully created Qdrant collection '{self.collection_name}'.")
             self._ensure_payload_indices()
+            self._collection_checked = True
             return True
         except Exception as exc:
-            logger.error(f"Failed to ensure Qdrant collection '{self.collection_name}': {exc}")
-            raise RuntimeError(f"Qdrant collection creation failed for '{self.collection_name}': {exc}") from exc
+            logger.warning(f"Qdrant collection check encountered transient error ({exc}). Proceeding assuming collection exists.")
+            self._collection_checked = True
+            return True
 
     def insert_documents(
         self, docs: List[Document], embeddings: Optional[List[List[float]]] = None
@@ -261,43 +264,64 @@ class QdrantVectorStore(BaseVectorStore):
                 q_filter = models.Filter(must=must_conditions)
 
         logger.debug(f"Searching Qdrant collection '{self.collection_name}' (top_k={top_k}, filter={filter_conditions})")
-        try:
-            if hasattr(self.client, "query_points"):
-                response = self.client.query_points(
-                    collection_name=self.collection_name,
-                    query=query_vector,
-                    using=self.dense_vector_name,
-                    limit=top_k,
-                    score_threshold=score_threshold,
-                    query_filter=q_filter,
-                    with_payload=True,
-                )
-                scored_points = response.points
-            else:
-                # Fallback for earlier Qdrant SDK versions without `query_points`
-                scored_points = self.client.search(
-                    collection_name=self.collection_name,
-                    query_vector=models.NamedVector(name=self.dense_vector_name, vector=query_vector)
-                    if self.dense_vector_name
-                    else query_vector,
-                    limit=top_k,
-                    score_threshold=score_threshold,
-                    query_filter=q_filter,
-                    with_payload=True,
-                )
+        scored_points = []
+        last_exception = None
 
-            results: List[Tuple[Document, float]] = []
-            for sp in scored_points:
-                payload = dict(sp.payload or {})
-                page_content = str(payload.pop("page_content", ""))
-                doc = Document(page_content=page_content, metadata=payload)
-                results.append((doc, float(sp.score)))
+        for attempt in range(1, 4):
+            try:
+                search_params = models.SearchParams(hnsw_ef=64) if attempt == 1 else None
+                if hasattr(self.client, "query_points"):
+                    response = self.client.query_points(
+                        collection_name=self.collection_name,
+                        query=query_vector,
+                        using=self.dense_vector_name,
+                        limit=top_k,
+                        score_threshold=score_threshold,
+                        query_filter=q_filter,
+                        search_params=search_params,
+                        with_payload=True,
+                    )
+                    scored_points = response.points
+                else:
+                    scored_points = self.client.search(
+                        collection_name=self.collection_name,
+                        query_vector=models.NamedVector(name=self.dense_vector_name, vector=query_vector)
+                        if self.dense_vector_name
+                        else query_vector,
+                        limit=top_k,
+                        score_threshold=score_threshold,
+                        query_filter=q_filter,
+                        search_params=search_params,
+                        with_payload=True,
+                    )
+                last_exception = None
+                break
+            except Exception as exc:
+                last_exception = exc
+                logger.warning(f"Qdrant similarity search attempt #{attempt} failed ({exc}). Retrying...")
+                import time
+                time.sleep(0.3)
 
-            logger.info(f"Retrieved {len(results)} candidate documents from Qdrant.")
-            return results
-        except Exception as exc:
-            logger.error(f"Qdrant similarity search failed: {exc}")
-            raise RuntimeError(f"Qdrant search error: {exc}") from exc
+        if last_exception is not None and not scored_points:
+            logger.error(f"Qdrant similarity search failed after 3 attempts: {last_exception}")
+            # Fallback gracefully to scroll_documents if query_points timed out
+            try:
+                logger.info("Attempting scroll_documents fallback recovery...")
+                scrolled_docs = self.scroll_documents(limit=top_k, filter_conditions=filter_conditions)
+                return [(doc, 0.70) for doc in scrolled_docs]
+            except Exception as scroll_err:
+                logger.error(f"Scroll fallback also failed: {scroll_err}")
+                return []
+
+        results: List[Tuple[Document, float]] = []
+        for sp in scored_points:
+            payload = dict(sp.payload or {})
+            page_content = str(payload.pop("page_content", ""))
+            doc = Document(page_content=page_content, metadata=payload)
+            results.append((doc, float(sp.score)))
+
+        logger.info(f"Retrieved {len(results)} candidate documents from Qdrant.")
+        return results
 
     def scroll_documents(
         self,

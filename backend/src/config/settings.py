@@ -12,9 +12,12 @@ configuration classes for each modular subsystem of the RAG application:
 """
 
 from functools import lru_cache
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Tuple
+from dotenv import load_dotenv
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+load_dotenv()
 
 
 class LLMSettings(BaseSettings):
@@ -204,6 +207,18 @@ class ChatHistorySettings(BaseSettings):
     )
 
 
+class RedisSettings(BaseSettings):
+    """Configuration for in-memory Redis caching."""
+    model_config = SettingsConfigDict(env_prefix="REDIS_", env_file=".env", extra="ignore")
+
+    host: str = Field(default="localhost", description="Redis server hostname or IP address.")
+    port: int = Field(default=6379, gt=0, description="Redis server port number.")
+    db: int = Field(default=0, ge=0, description="Redis database index.")
+    password: Optional[SecretStr] = Field(default=None, description="Optional Redis authentication password.")
+    ttl_seconds: int = Field(default=3600, gt=0, description="Default cache time-to-live in seconds.")
+    enabled: bool = Field(default=True, description="Whether to attempt Redis in-memory cache connections.")
+
+
 class Settings(BaseSettings):
     """Main application configuration container composing all subsystem settings."""
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
@@ -228,6 +243,8 @@ class Settings(BaseSettings):
     chunking: ChunkingSettings = Field(default_factory=ChunkingSettings, description="Chunking configuration.")
     retrieval: RetrievalSettings = Field(default_factory=RetrievalSettings, description="Retrieval & re-ranking configuration.")
     chat_history: ChatHistorySettings = Field(default_factory=ChatHistorySettings, description="Chat history & memory configuration.")
+    redis: RedisSettings = Field(default_factory=RedisSettings, description="Redis in-memory cache configuration.")
+
 
 
 @lru_cache()
@@ -240,23 +257,159 @@ def get_settings() -> Settings:
     return Settings()
 
 
-@lru_cache()
-def get_llm_client() -> Any:
-    """Cached factory function returning the default LangChain LLM client (ChatMistralAI).
-
-    Returns:
-        Any: Initialized ChatMistralAI client or None if package/keys not present.
-    """
+def _get_fallback_llms_except_gemini() -> List[Any]:
+    """Returns fallback LLM clients [Groq, Mistral AI]."""
+    fallbacks = []
     settings = get_settings()
+
+    mistral_llm = None
     try:
         from langchain_mistralai import ChatMistralAI
-        api_key = settings.llm.api_key.get_secret_value() if settings.llm.api_key else None
-        return ChatMistralAI(
-            model=settings.llm.model_name,
-            temperature=settings.llm.temperature,
-            max_tokens=settings.llm.max_tokens,
-            api_key=api_key,
-        )
+        mistral_key = settings.llm.api_key.get_secret_value() if settings.llm.api_key else None
+        if mistral_key:
+            mistral_llm = ChatMistralAI(
+                model=settings.llm.model_name,
+                temperature=settings.llm.temperature,
+                max_tokens=settings.llm.max_tokens,
+                api_key=mistral_key,
+            )
     except Exception:
-        return None
+        pass
+
+    try:
+        import os
+        raw_key = os.getenv("GROQ_API_KEY", "")
+        groq_key = raw_key.strip().strip('"').strip("'")
+        if groq_key:
+            from langchain_groq import ChatGroq
+            groq_llm = ChatGroq(
+                model_name="llama-3.1-8b-instant",
+                temperature=0.1,
+                max_tokens=4096,
+                max_retries=0,
+                groq_api_key=groq_key,
+            )
+            if mistral_llm:
+                fallbacks.append(groq_llm.with_fallbacks([mistral_llm]))
+            else:
+                fallbacks.append(groq_llm)
+    except Exception:
+        pass
+
+    if mistral_llm and not fallbacks:
+        fallbacks.append(mistral_llm)
+
+    return fallbacks
+
+
+
+@lru_cache()
+def get_gemini_llm() -> Any:
+    """Returns primary ChatGoogleGenerativeAI if valid AIzaSy key, else 28ms Groq Cloud client."""
+    import os
+    gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY", "")
+    gemini_key = gemini_key.strip().strip('"').strip("'") if gemini_key else ""
+
+    # Only instantiate Google Gemini if key has valid AIzaSy prefix
+    if gemini_key and gemini_key.startswith("AIzaSy"):
+        try:
+            from langchain_google_genai import ChatGoogleGenerativeAI
+            primary = ChatGoogleGenerativeAI(
+                model=os.getenv("GEMINI_MODEL", "gemini-1.5-flash"),
+                temperature=0.1,
+                google_api_key=gemini_key,
+            )
+            fallbacks = _get_fallback_llms_except_gemini()
+            if fallbacks:
+                return primary.with_fallbacks(fallbacks)
+            return primary
+        except Exception:
+            pass
+
+    # Fast 28ms Groq Cloud primary execution
+    fallbacks = _get_fallback_llms_except_gemini()
+    if fallbacks:
+        return fallbacks[0]
+    return None
+
+
+
+
+def get_provider_pool() -> List[Tuple[str, Any]]:
+    """Returns structured provider list [(name, llm)] prioritized for sub-2s execution speed."""
+    pool = []
+    import os
+    settings = get_settings()
+
+    # 1. Google Gemini 1.5 Flash (Primary High-Speed 1M Context Model)
+    gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY", "")
+    gemini_key = gemini_key.strip().strip('"').strip("'") if gemini_key else ""
+    if gemini_key and gemini_key.startswith("AIzaSy"):
+        try:
+            from langchain_google_genai import ChatGoogleGenerativeAI
+            gemini_llm = ChatGoogleGenerativeAI(
+                model=os.getenv("GEMINI_MODEL", "gemini-1.5-flash"),
+                temperature=0.1,
+                google_api_key=gemini_key,
+                request_timeout=8.0,
+            )
+            pool.append(("Google-Gemini-Flash", gemini_llm))
+        except Exception:
+            pass
+
+    # 2. Groq Llama3 Instant (28ms Low-Latency Inference)
+    raw_groq = os.getenv("GROQ_API_KEY", "")
+    groq_key = raw_groq.strip().strip('"').strip("'") if raw_groq else ""
+    if groq_key:
+        try:
+            from langchain_groq import ChatGroq
+            groq_llm = ChatGroq(
+                model_name="llama-3.1-8b-instant",
+                temperature=0.1,
+                max_tokens=4096,
+                max_retries=0,
+                request_timeout=6.0,
+                groq_api_key=groq_key,
+            )
+            pool.append(("Groq-Llama3-Instant", groq_llm))
+        except Exception:
+            pass
+
+    # 3. Mistral AI Small (Fast 12B Fallback Model)
+    try:
+        from langchain_mistralai import ChatMistralAI
+        mistral_key = settings.llm.api_key.get_secret_value() if settings.llm.api_key else None
+        if mistral_key:
+            mistral_llm = ChatMistralAI(
+                model="mistral-small-latest",
+                temperature=0.1,
+                max_tokens=2048,
+                api_key=mistral_key,
+            )
+            pool.append(("Mistral-Small", mistral_llm))
+    except Exception:
+        pass
+
+    return pool
+
+
+
+@lru_cache()
+def get_groq_fast_llm() -> Any:
+    """Returns primary Gemini 1.5 Flash client (with Groq/Mistral fallbacks)."""
+    return get_gemini_llm()
+
+
+@lru_cache()
+def get_groq_smart_llm() -> Any:
+    """Returns primary Gemini 1.5 Flash client (with Groq/Mistral fallbacks)."""
+    return get_gemini_llm()
+
+
+@lru_cache()
+def get_llm_client() -> Any:
+    """Cached factory function returning primary LLM client (Google Gemini 1.5 Flash)."""
+    return get_gemini_llm()
+
+
 

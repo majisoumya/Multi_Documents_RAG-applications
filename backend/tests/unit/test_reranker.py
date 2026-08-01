@@ -126,6 +126,8 @@ def test_reranker_validation_and_threshold():
         Document(page_content="completely unrelated passage", metadata={"chunk_id": "low"}),
     ]
     # Test score threshold filtering out the low scoring document
-    filtered = reranker.rerank("match query exactly", docs, score_threshold=0.50)
+    candidates = [(docs[0], 0.9), (docs[1], 0.1)]
+    filtered = reranker.rerank("match query exactly", candidates, score_threshold=0.50)
     assert len(filtered) == 1
     assert filtered[0][0].metadata["chunk_id"] == "high"
+

@@ -7,6 +7,7 @@ import Sidebar from '@/components/Sidebar';
 import ChatArea from '@/components/ChatArea';
 import ChatInput from '@/components/ChatInput';
 import SourceModal from '@/components/SourceModal';
+import TraceSidebar from '@/components/TraceSidebar';
 
 export default function RAGFrontendPage() {
   const [sessions, setSessions] = useState<ConversationSession[]>([]);
@@ -19,6 +20,8 @@ export default function RAGFrontendPage() {
   
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isSourceModalOpen, setIsSourceModalOpen] = useState(false);
+  const [isTraceSidebarOpen, setIsTraceSidebarOpen] = useState(false);
+  const [selectedTraceMsg, setSelectedTraceMsg] = useState<ChatMessage | null>(null);
   
   const abortStreamRef = useRef<(() => void) | null>(null);
   const lastQuestionRef = useRef<{ text: string; isStreaming: boolean } | null>(null);
@@ -317,6 +320,11 @@ export default function RAGFrontendPage() {
           onRetryLast={handleRetryLast}
           onDismissError={() => setError(null)}
           onOpenSourceModal={() => setIsSourceModalOpen(true)}
+          onToggleTraceSidebar={() => setIsTraceSidebarOpen(!isTraceSidebarOpen)}
+          onInspectTraceMessage={(msg) => {
+            setSelectedTraceMsg(msg);
+            setIsTraceSidebarOpen(true);
+          }}
           sessionTitle={activeSession?.title}
         />
 
@@ -331,6 +339,15 @@ export default function RAGFrontendPage() {
           />
         </div>
       </div>
+
+      {/* Right Drawer: Swarm Execution Trace & Evidence Graph */}
+      <TraceSidebar
+        isOpen={isTraceSidebarOpen}
+        onClose={() => setIsTraceSidebarOpen(false)}
+        metadata={selectedTraceMsg?.metadata || (messages.length > 0 ? (messages.filter(m => m.role === 'assistant').pop()?.metadata || {}) : {})}
+        question={selectedTraceMsg?.content || (messages.length > 1 ? (messages.filter(m => m.role === 'user').pop()?.content || '') : '')}
+        isStreamingActive={isStreamingActive}
+      />
 
       {/* Source Ingestion Modal */}
       <SourceModal
