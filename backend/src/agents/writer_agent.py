@@ -41,14 +41,18 @@ def writer_agent_node(state: AgentState, generator: StructuredGenerator) -> Dict
     )
 
     # 1. HUMAN-IN-THE-LOOP (HITL) CONFIRMATION CHECK
-    # Render HITL web search confirmation prompt ONLY if 0 document chunks AND 0 web evidence exist!
-    if not has_chunks and not has_web and not web_search_approved:
+    # Render HITL web search confirmation prompt if retrieval failed (out_of_context) or 0 chunks exist, and web search is not yet approved!
+    if (out_of_context or not has_chunks) and not has_web and not web_search_approved:
+
         total_latency_ms = (time.perf_counter() - t_start) * 1000.0
         logger.info(f"[Node: writer_agent_node] [Execution Time: {total_latency_ms:.2f}ms] [Output: HITL Confirmation Prompt]")
         confirmation_answer = (
-            f"The answer to your question (***\"{question}\"***) was not found in your uploaded document context.\n\n"
-            "Would you like me to search the web to find this information for you?\n"
-            "*(Reply with **\"Yes\"** or **\"Search the web\"** to proceed)*"
+            "I couldn't find this information in your uploaded documents.\n\n"
+            "Would you like me to search the web for this information?\n\n"
+            "Reply with:\n"
+            "Yes - Search on Web\n"
+            "or\n"
+            "No - Stay within uploaded documents."
         )
         rag_response = RAGResponse(
             answer=confirmation_answer,
@@ -56,8 +60,9 @@ def writer_agent_node(state: AgentState, generator: StructuredGenerator) -> Dict
             key_points=["Topic not present in uploaded documents.", "Awaiting user web search confirmation."],
             sources=["Uploaded Document Context (No matches)"],
             confidence=0.5,
-            follow_up_questions=["Yes, search the web", "No, thanks"],
+            follow_up_questions=["Yes - Search on Web", "No - Stay within uploaded documents"],
         )
+
         return {
             "draft_answer": confirmation_answer,
             "final_response": rag_response,

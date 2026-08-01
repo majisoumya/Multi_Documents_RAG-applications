@@ -61,10 +61,30 @@ def retriever_agent_node(state: AgentState, retrieval_pipeline: Any, active_ids:
 
     max_score = max(scores) if (scores and len(scores) > 0) else 0.0
     out_of_context = False
+
+    # Perform term overlap verification to ensure candidate chunks actually contain relevant query keywords
+    import re
+    query_words = set(re.findall(r'\b\w{3,}\b', query.lower()))
+    stop_words = {"tell", "about", "what", "which", "where", "how", "this", "that", "there", "have", "with", "from", "the", "and"}
+    meaningful_q_words = {w for w in query_words if w not in stop_words}
+
+    match_found = False
+    if chunks and meaningful_q_words:
+        for c in chunks:
+            chunk_text = getattr(c, "page_content", "").lower()
+            if any(qw in chunk_text for qw in meaningful_q_words):
+                match_found = True
+                break
+
     if not chunks or len(chunks) == 0:
         out_of_context = True
-    elif max_score < 0.05 and not chunks:
+    elif meaningful_q_words and not match_found:
+        logger.info(f"Retriever Agent: No keyword overlap found for query '{query}' in document chunks. Setting out_of_context=True.")
         out_of_context = True
+    elif max_score < 0.45:
+        out_of_context = True
+
+
 
     total_latency_ms = (time.perf_counter() - t_start) * 1000.0
     formatted_scores = [round(s, 4) for s in scores]

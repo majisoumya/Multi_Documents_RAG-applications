@@ -301,8 +301,9 @@ class TestWriterNode:
             "web_search_approved": False,
         }
         res = writer_agent_node(state, mock_generator)
-        assert "found in your uploaded document context" in res["draft_answer"]
+        assert "couldn't find this information in your uploaded documents" in res["draft_answer"]
         assert "Would you like me to search the web" in res["draft_answer"]
+
 
 
 # ==============================================================================

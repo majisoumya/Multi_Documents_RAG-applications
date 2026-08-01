@@ -47,6 +47,8 @@ class ChatService:
         self.memory_manager = memory_manager or SQLAlchemyConversationManager()
         from src.agents.supervisor import SupervisorAgent
         self.supervisor = SupervisorAgent()
+        if not hasattr(self, "_pending_web_sessions"):
+            self._pending_web_sessions: Dict[str, str] = {}
 
     def chat(
         self,
@@ -80,6 +82,27 @@ class ChatService:
                 conv = self.memory_manager.create_conversation(conversation_id=conversation_id)
                 logger.info(f"Registered explicit chat session ID: {conversation_id}")
 
+        # 1.5 Handle HITL Decline Message
+        from src.utils.json_utils import is_approval_message, is_decline_message
+        if is_decline_message(question) and conversation_id in self._pending_web_sessions:
+            self._pending_web_sessions.pop(conversation_id, None)
+            decline_ans = "Okay. I will answer only from the uploaded documents."
+            rag_res = RAGResponse(
+                answer=decline_ans,
+                summary="User declined web search. Remaining strictly within uploaded documents.",
+                key_points=["Web search declined.", "Answering strictly from uploaded documents."],
+                sources=["Uploaded Document Context"],
+                confidence=1.0,
+                follow_up_questions=[],
+            )
+            self.memory_manager.add_message(conversation_id=conversation_id, role="user", content=question.strip())
+            self.memory_manager.add_message(conversation_id=conversation_id, role="assistant", content=decline_ans)
+            return ChatResponse(
+                conversation_id=conversation_id,
+                rag_response=rag_res,
+                execution_trace=["User declined web search. Returned grounded fallback."],
+            )
+
         # 2. Load Chat History
         history_msgs = self.memory_manager.get_conversation_history(conversation_id=conversation_id, max_turns=window_size)
         chat_history_dicts = [{"role": msg.role, "content": msg.content} for msg in history_msgs]
@@ -88,24 +111,24 @@ class ChatService:
         query_vec = []
         try:
             from src.memory.semantic_cache import get_semantic_cache
-            cache = get_semantic_cache()
-            query_vec = self.retrieval_pipeline.dense_retriever.vector_store.embedding_service.embed_query(question.strip())
-            cached_res = cache.get(query_vec)
-            if cached_res:
-                cached_res.conversation_id = conversation_id
-                logger.info(f"⚡ [ChatService] Returning cached ChatResponse for '{question.strip()}' in < 5ms!")
-                return cached_res
-        except Exception as cache_err:
-            logger.debug(f"Semantic cache lookup skipped: {cache_err}")
-        logger.debug(f"Loaded {len(chat_history_dicts)} historical messages for session {conversation_id}")
+            sem_cache = get_semantic_cache()
+            if sem_cache:
+                cached_resp = sem_cache.get(question.strip(), query_vector=query_vec if query_vec else None)
+                if cached_resp:
+                    logger.info(f"⚡ [Semantic Cache HIT] Returning cached response for '{question.strip()[:40]}...'")
+                    return ChatResponse(
+                        conversation_id=conversation_id,
+                        rag_response=cached_resp,
+                        execution_trace=["Semantic Cache HIT: Returned pre-cached response in < 5ms."],
+                    )
+        except Exception as exc:
+            logger.debug(f"Semantic Cache check skipped: {exc}")
 
-        # Determine document availability
-        active_ids = []
-        if conv and conv.metadata is not None:
-            active_ids = conv.metadata.get("active_document_ids", [])
-        has_docs = bool(active_ids and isinstance(active_ids, list) and len(active_ids) > 0)
+        # 3. Determine active documents
+        active_ids = self.retrieval_pipeline.dense_retriever.list_active_document_ids()
+        has_docs = bool(active_ids and len(active_ids) > 0)
 
-        # 3. LANGGRAPH MULTI-AGENT STATE WORKFLOW
+        # Build LangChain message history
         from src.agents import MultiAgentGraph
         from langchain_core.messages import HumanMessage, AIMessage
 
@@ -115,7 +138,6 @@ class ChatService:
         )
         compiled_graph = graph_builder.build_graph(active_ids=active_ids if has_docs else [])
 
-        # Prepare central memory state
         langchain_messages = []
         for m in chat_history_dicts:
             if m.get("role") == "user":
@@ -124,16 +146,20 @@ class ChatService:
                 langchain_messages.append(AIMessage(content=m.get("content", "")))
         langchain_messages.append(HumanMessage(content=question.strip()))
 
-        # Check if current question is an explicit Human-in-the-Loop web search approval ("Yes, search the web")
-        from src.agents.supervisor import is_explicit_approval_message
-        is_approval = is_explicit_approval_message(question)
+        # Check if current question is an explicit Human-in-the-Loop web search approval
+        is_approval = is_approval_message(question)
+        pending_query = self._pending_web_sessions.get(conversation_id)
 
         target_question = question.strip()
-        if is_approval and chat_history_dicts:
+        if is_approval and pending_query:
+            target_question = pending_query
+            self._pending_web_sessions.pop(conversation_id, None)
+            logger.info(f"ChatService: Executing pending web search for original question: '{target_question}'")
+        elif is_approval and chat_history_dicts:
             for item in reversed(chat_history_dicts):
                 if item.get("role") == "user":
                     item_q = item.get("content", "").strip()
-                    if not is_explicit_approval_message(item_q):
+                    if not is_approval_message(item_q) and not is_decline_message(item_q):
                         target_question = item_q
                         logger.info(f"ChatService: Detected web search approval. Extracted original question from history: '{target_question}'")
                         break
@@ -180,6 +206,12 @@ class ChatService:
         web_evidence = final_state.get("web_evidence", [])
         trace = final_state.get("execution_trace", [])
         plan_steps = final_state.get("plan_steps", [])
+
+        # Track pending web search session state if retrieval failed
+        if final_state.get("out_of_context") and not is_approval:
+            self._pending_web_sessions[conversation_id] = question.strip()
+            logger.info(f"ChatService: Registered pending web search session for '{conversation_id}' with query '{question.strip()}'")
+
 
         retrieval_result = RetrievalResult(
             original_question=question.strip(),
