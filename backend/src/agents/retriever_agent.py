@@ -64,9 +64,13 @@ def retriever_agent_node(state: AgentState, retrieval_pipeline: Any, active_ids:
 
     # Perform term overlap verification to ensure candidate chunks actually contain relevant query keywords
     import re
-    query_words = set(re.findall(r'\b\w{3,}\b', query.lower()))
-    stop_words = {"tell", "about", "what", "which", "where", "how", "this", "that", "there", "have", "with", "from", "the", "and"}
+    query_words = set(re.findall(r'\b\w{2,}\b', query.lower()))
+    stop_words = {
+        "tell", "about", "what", "which", "where", "how", "this", "that", "there", "have", "with",
+        "from", "the", "and", "for", "are", "you", "can", "please", "give", "show", "get", "info", "information", "details"
+    }
     meaningful_q_words = {w for w in query_words if w not in stop_words}
+
 
     match_found = False
     if chunks and meaningful_q_words:

@@ -26,18 +26,23 @@ export default function TraceSidebar({
   const trace: string[] = metadata.retrieval_metadata?.trace || metadata.execution_trace || [];
   const planSteps: string[] = metadata.retrieval_metadata?.plan_steps || metadata.plan_steps || [];
   const criticNotes: string = metadata.retrieval_metadata?.critic_notes || metadata.critic_notes || 'Approved by Critic Agent. Zero hallucinations found.';
-  const supervisorRoute: string = metadata.retrieval_metadata?.supervisor_route || metadata.route || 'RETRIEVER_AGENT';
+  const supervisorRoute: string = metadata.retrieval_metadata?.supervisor_route || metadata.route || (trace.join(' ').toLowerCase().includes('web search') ? 'WEB_SEARCH_AGENT' : 'RETRIEVER_AGENT');
   const retrievalResult = metadata.retrieval_result || {};
-  const chunks = retrievalResult.selected_chunks || [];
-  const scores = retrievalResult.relevance_scores || [];
+  const chunks = retrievalResult.selected_chunks || metadata.selected_chunks || [];
+  const scores = retrievalResult.relevance_scores || metadata.relevance_scores || [];
+  const webEvidence: any[] = metadata.web_evidence || metadata.retrieval_metadata?.web_evidence || [];
+  const allEvidence = chunks.length > 0 ? chunks : webEvidence;
 
   // Determine which agents have actually executed based on trace logs
-  const traceStr = trace.join(' ').toLowerCase();
-  const hasPlanner = traceStr.includes('planner') || planSteps.length > 0 || metadata.plan_steps;
-  const hasSupervisor = traceStr.includes('supervisor') || supervisorRoute;
+  const traceStr = (trace.join(' ') + ' ' + (metadata.execution_trace ? metadata.execution_trace.join(' ') : '')).toLowerCase();
+  const hasPlanner = traceStr.includes('planner') || planSteps.length > 0 || Boolean(metadata.plan_steps);
+  const hasSupervisor = traceStr.includes('supervisor') || Boolean(supervisorRoute);
+  const hasWebSearch = traceStr.includes('web search') || traceStr.includes('tavily') || supervisorRoute === 'WEB_SEARCH_AGENT' || webEvidence.length > 0;
   const hasRetriever = traceStr.includes('retriever') || chunks.length > 0;
-  const hasWriter = traceStr.includes('writer') || metadata.draft_answer || metadata.answer;
-  const hasCritic = traceStr.includes('critic') || metadata.critic_notes;
+  const hasWriter = traceStr.includes('writer') || Boolean(metadata.draft_answer || metadata.answer);
+  const hasCritic = traceStr.includes('critic') || Boolean(metadata.critic_notes);
+
+
 
   return (
     <AnimatePresence>
@@ -180,6 +185,37 @@ export default function TraceSidebar({
                   </motion.div>
                 )}
 
+                {/* 2b. Web Search Agent Card (Only renders if executed) */}
+                {hasWebSearch && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="relative pl-8 space-y-1"
+                  >
+                    <div className="absolute left-0 top-0 w-7 h-7 rounded-full bg-sky-500/20 border border-sky-500/40 text-sky-400 flex items-center justify-center text-xs font-bold">
+                      🌐
+                    </div>
+                    <div className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-900/80 border border-neutral-200 dark:border-neutral-800 text-xs space-y-2 shadow-sm">
+                      <div className="flex items-center justify-between font-semibold text-sky-600 dark:text-sky-400">
+                        <span>Web Search Agent</span>
+                        <span className="px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-400 text-[9px] font-mono">Tavily API</span>
+                      </div>
+                      <div className="text-[10px] font-mono text-sky-400/90 font-medium">Engine: Live Tavily Web Search</div>
+                      
+                      {/* Terminal-Style Output Box */}
+                      <div className="p-2.5 rounded-lg bg-neutral-900 border border-neutral-800 text-[11px] font-mono text-neutral-300 space-y-1">
+                        <div className="text-sky-400 font-semibold text-[10px]">INFO:src.agents.web_search: Search status:</div>
+                        <div className="text-[10px] text-neutral-400">
+                          <div>• action: <span className="text-sky-300 font-bold">Executed Live Web Search</span></div>
+                          <div>• user_approved: <span className="text-emerald-400 font-bold">true</span></div>
+                          <div>• status: <span className="text-emerald-400 font-bold">completed</span></div>
+                        </div>
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+
+
                 {/* 3. Retriever Agent Card (Only renders if executed) */}
                 {hasRetriever && (
                   <motion.div
@@ -299,18 +335,21 @@ export default function TraceSidebar({
                 <ChevronRight className="w-4 h-4 text-violet-500 rotate-90" />
               </div>
 
-              {/* Node 2: Retrieved Context Passages */}
-              {chunks.length > 0 ? (
+              {/* Node 2: Grounded Context / Web Evidence Passages */}
+              {allEvidence.length > 0 ? (
                 <div className="space-y-3">
                   <div className="text-[10px] uppercase font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                    <Layers className="w-3 h-3" /> Grounded Evidence Chunks ({chunks.length})
+                    <Layers className="w-3 h-3" /> Grounded Evidence Chunks ({allEvidence.length})
                   </div>
 
-                  {chunks.map((doc: any, idx: number) => {
+                  {allEvidence.map((doc: any, idx: number) => {
                     const meta = doc.metadata || {};
                     const score = scores[idx] !== undefined ? scores[idx] : 0.88;
                     const page = meta.page !== undefined ? `Page ${meta.page + 1}` : null;
                     const timestamp = meta.timestamp || null;
+                    const isWebItem = Boolean(doc.url || meta.source_type === 'website' || meta.url);
+                    const itemUrl = doc.url || meta.source_uri || meta.url;
+                    const itemTitle = doc.title || meta.title || (isWebItem ? 'Web Evidence' : `Chunk #${idx + 1}`);
 
                     return (
                       <div
@@ -319,8 +358,12 @@ export default function TraceSidebar({
                       >
                         <div className="flex items-center justify-between text-[11px] font-semibold text-neutral-700 dark:text-neutral-300">
                           <span className="flex items-center gap-1.5 truncate max-w-[70%]">
-                            <FileText className="w-3.5 h-3.5 text-violet-500 shrink-0" />
-                            <span className="truncate">{meta.title || meta.source_type || `Chunk #${idx + 1}`}</span>
+                            {isWebItem ? (
+                              <Globe className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                            ) : (
+                              <FileText className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+                            )}
+                            <span className="truncate">{itemTitle}</span>
                           </span>
                           <span className="px-1.5 py-0.5 rounded bg-violet-100 dark:bg-violet-500/20 text-violet-700 dark:text-violet-300 font-mono text-[10px]">
                             {(score * 100).toFixed(0)}% Match
@@ -332,7 +375,7 @@ export default function TraceSidebar({
                           "{doc.page_content || doc.snippet || 'Retrieved evidence passage text...'}"
                         </p>
 
-                        {/* Location Details (NotebookLM style) */}
+                        {/* Location Details */}
                         <div className="flex flex-wrap items-center gap-2 pt-1 text-[10px] text-neutral-400 font-mono">
                           {page && (
                             <span className="flex items-center gap-1 px-2 py-0.5 rounded bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300">
@@ -344,14 +387,14 @@ export default function TraceSidebar({
                               <Clock className="w-3 h-3 text-amber-400" /> Time: {timestamp}
                             </span>
                           )}
-                          {meta.source_uri && (
+                          {itemUrl && (
                             <a
-                              href={meta.source_uri}
+                              href={itemUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="flex items-center gap-1 text-violet-400 hover:underline truncate max-w-[140px]"
+                              className="flex items-center gap-1 text-sky-400 hover:underline truncate max-w-[180px]"
                             >
-                              <Globe className="w-3 h-3" /> Link
+                              <ExternalLink className="w-3 h-3" /> Web Source
                             </a>
                           )}
                         </div>
@@ -364,6 +407,7 @@ export default function TraceSidebar({
                   No evidence chunks linked to this prompt.
                 </div>
               )}
+
             </div>
           )}
         </div>

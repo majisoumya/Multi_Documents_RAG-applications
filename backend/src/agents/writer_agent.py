@@ -119,12 +119,31 @@ def writer_agent_node(state: AgentState, generator: StructuredGenerator) -> Dict
     if rag_response and rag_response.answer:
         rag_response.answer = rag_response.answer.strip()
 
-    # 3. FALLBACK CHECK ON GENERATED ANSWER
-    if (not combined_chunks and out_of_context) and not web_search_approved and not web_evidence:
+    # 3. FALLBACK & REFUSAL OVERRIDE CHECK ON GENERATED ANSWER
+    answer_text = (rag_response.answer or "").lower() if rag_response else ""
+    is_refusal = any(
+        phrase in answer_text
+        for phrase in [
+            "cannot fulfill",
+            "no relevant information",
+            "does not contain",
+            "cannot answer",
+            "not present in the uploaded",
+            "context is limited to",
+            "cannot provide",
+            "not include any",
+        ]
+    )
+
+    if (out_of_context or not combined_chunks or is_refusal) and not web_search_approved and not web_evidence:
+        logger.info("[Node: writer_agent_node] Overriding response with HITL Web Search Confirmation Prompt.")
         confirmation_answer = (
-            f"The answer to your question (***\"{question}\"***) was not found in your uploaded document context.\n\n"
-            "Would you like me to search the web to find this information for you?\n"
-            "*(Reply with **\"Yes\"** or **\"Search the web\"** to proceed)*"
+            "I couldn't find this information in your uploaded documents.\n\n"
+            "Would you like me to search the web for this information?\n\n"
+            "Reply with:\n"
+            "Yes - Search on Web\n"
+            "or\n"
+            "No - Stay within uploaded documents."
         )
         rag_response = RAGResponse(
             answer=confirmation_answer,
@@ -132,8 +151,9 @@ def writer_agent_node(state: AgentState, generator: StructuredGenerator) -> Dict
             key_points=["Topic not present in uploaded documents.", "Awaiting user web search confirmation."],
             sources=["Uploaded Document Context (No matches)"],
             confidence=0.5,
-            follow_up_questions=["Yes, search the web", "No, thanks"],
+            follow_up_questions=["Yes - Search on Web", "No - Stay within uploaded documents"],
         )
+
 
     total_latency_ms = (time.perf_counter() - t_start) * 1000.0
     ans_snippet = rag_response.answer[:80].replace("\n", " ") if rag_response and rag_response.answer else ""

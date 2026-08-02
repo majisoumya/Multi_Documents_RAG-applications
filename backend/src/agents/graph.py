@@ -83,11 +83,10 @@ class MultiAgentGraph:
         def adaptive_start_router(state: AgentState) -> str:
             pathway = classify_query_complexity(state)
             state["complexity_pathway"] = pathway
-            if state.get("web_search_approved", False):
-                return "web_search_agent"
-            if pathway == "SIMPLE":
+            if pathway == "SIMPLE" and not state.get("web_search_approved", False):
                 return "retriever_agent"
             return "planner"
+
 
         workflow.add_conditional_edges(
             START,
@@ -99,9 +98,25 @@ class MultiAgentGraph:
             },
         )
 
-        # Branch Connections
+        # Supervisor Dynamic Routing Edge
+        def supervisor_router(state: AgentState) -> str:
+            route = state.get("route", "RETRIEVER_AGENT")
+            web_approved = state.get("web_search_approved", False)
+            if route == "WEB_SEARCH_AGENT" or web_approved:
+                logger.info("Supervisor Router: Web search approved! Routing directly to Web Search Agent.")
+                return "web_search_agent"
+            return "retriever_agent"
+
         workflow.add_edge("planner", "supervisor")
-        workflow.add_edge("supervisor", "retriever_agent")
+        workflow.add_conditional_edges(
+            "supervisor",
+            supervisor_router,
+            {
+                "web_search_agent": "web_search_agent",
+                "retriever_agent": "retriever_agent",
+            },
+        )
+
 
         # Fan-In Routing from Retriever Agent
         def retriever_fan_in(state: AgentState) -> str:

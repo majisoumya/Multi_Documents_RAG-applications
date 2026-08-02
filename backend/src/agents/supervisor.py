@@ -55,7 +55,7 @@ def supervisor_verification_node(state: AgentState, llm: Optional[Any] = None) -
     has_docs = state.get("has_uploaded_docs", False)
     attempts = state.get("planning_attempts", 1)
 
-    user_approved = is_approval_message(question)
+    user_approved = is_approval_message(question) or bool(state.get("web_search_approved", False))
 
     plan_text = "\n".join([f"- {s}" for s in steps[-5:]]) if steps else "- Default step"
     user_content = f"User Question: {question}\nDocuments Uploaded: {has_docs}\nWeb Search Approved: {user_approved}\nProposed Plan:\n{plan_text}"
@@ -86,6 +86,8 @@ def supervisor_verification_node(state: AgentState, llm: Optional[Any] = None) -
             route = "WEB_SEARCH_AGENT"
             is_valid = True
             critique = "User approved web search; routing directly to Web Search Agent."
+            rationale = "User explicitly approved web search. Routing directly to WEB_SEARCH_AGENT."
+
 
         if route not in ["RETRIEVER_AGENT", "WEB_SEARCH_AGENT", "HYBRID_AGENT", "GENERAL_KNOWLEDGE"]:
             route = "RETRIEVER_AGENT" if has_docs else "GENERAL_KNOWLEDGE"
